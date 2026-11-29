@@ -2,6 +2,7 @@
 
 import uuid
 
+from journal import log_event
 from knowledge_base import load_knowledge_base, find_answer
 from classifier import (
     classify, is_about_platform,
@@ -71,9 +72,32 @@ def result(reply, category, action, case_id, handoff_to=None):
     }
 
 
+def activity_name(res):
+    """Название шага «решение агента» для журнала."""
+    if res["action"] == REFUSED:
+        return "Отказ"
+    if res["handoff_to"] == TEACHER:
+        return "Передано учителю"
+    if res["handoff_to"] == SUPPORT:
+        return "Передано в службу поддержки"
+    return "Ответ дан"
+
+
 def handle_message(message):
-    """Получает текст сообщения и возвращает словарь с ответом и решением агента."""
+    """Получает текст сообщения, принимает решение и записывает шаги в журнал (F5)."""
     case_id = uuid.uuid4().hex[:8]  # короткий номер обращения, например «3f9a1c2b»
+
+    log_event(case_id, "Обращение получено")
+    res = decide(message, case_id)
+    log_event(case_id, "Обращение классифицировано", category=res["category"])
+    log_event(case_id, activity_name(res), category=res["category"],
+              action=res["action"], handoff_to=res["handoff_to"])
+    log_event(case_id, "Ответ отправлен")
+    return res
+
+
+def decide(message, case_id):
+    """Классифицирует сообщение и решает, что ответить. Возвращает словарь с решением."""
     text = message.strip()
 
     # 1. Проверки из ТЗ: пустое и слишком длинное сообщение

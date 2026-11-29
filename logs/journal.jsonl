@@ -1,0 +1,8 @@
+{"timestamp": "2026-11-29T22:02:01.528", "case_id": "367b14bc", "activity": "Обращение получено", "category": null, "action": null, "handoff_to": null}
+{"timestamp": "2026-11-29T22:02:01.530", "case_id": "367b14bc", "activity": "Обращение классифицировано", "category": "непонятно / вне темы", "action": null, "handoff_to": null}
+{"timestamp": "2026-11-29T22:02:01.530", "case_id": "367b14bc", "activity": "Ответ дан", "category": "непонятно / вне темы", "action": "ответил", "handoff_to": null}
+{"timestamp": "2026-11-29T22:02:01.530", "case_id": "367b14bc", "activity": "Ответ отправлен", "category": null, "action": null, "handoff_to": null}
+{"timestamp": "2026-11-29T22:02:11.309", "case_id": "4cb928d8", "activity": "Обращение получено", "category": null, "action": null, "handoff_to": null}
+{"timestamp": "2026-11-29T22:02:11.312", "case_id": "4cb928d8", "activity": "Обращение классифицировано", "category": "вопрос по базе знаний", "action": null, "handoff_to": null}
+{"timestamp": "2026-11-29T22:02:11.313", "case_id": "4cb928d8", "activity": "Ответ дан", "category": "вопрос по базе знаний", "action": "ответил", "handoff_to": null}
+{"timestamp": "2026-11-29T22:02:11.313", "case_id": "4cb928d8", "activity": "Ответ отправлен", "category": null, "action": null, "handoff_to": null}
