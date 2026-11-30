@@ -3,6 +3,7 @@
 import uuid
 
 from journal import log_event
+from report import build_report
 from knowledge_base import load_knowledge_base, find_answer
 from classifier import (
     classify, is_about_platform,
@@ -86,6 +87,10 @@ def activity_name(res):
 def handle_message(message):
     """Получает текст сообщения, принимает решение и записывает шаги в журнал (F5)."""
     case_id = uuid.uuid4().hex[:8]  # короткий номер обращения, например «3f9a1c2b»
+
+    # Команда /report — это не обращение, а служебный запрос: в журнал её не пишем
+    if message.strip().lower() == "/report":
+        return result(build_report(), None, None, case_id)
 
     log_event(case_id, "Обращение получено")
     res = decide(message, case_id)
