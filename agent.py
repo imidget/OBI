@@ -1,5 +1,6 @@
 """Логика агента: классифицирует обращение и решает, что сделать (F3, F4, F8, F9)."""
 
+import re
 import uuid
 
 from journal import log_event
@@ -49,6 +50,36 @@ DANGER_REPLY = (
     "в службу поддержки платформы, номер обращения: {case_id}."
 )
 FALLBACK_NOTE = "Сейчас я работаю в упрощённом режиме и могу понять вопрос не совсем точно."
+
+PERSONAL_DATA_WARNING = (
+    "Пожалуйста, не отправляйте в чат личные данные: телефон, почту, адрес, пароль. "
+    "Я их не сохраняю и не передаю дальше."
+)
+
+# Телефон: 10–15 цифр, можно с +, пробелами, скобками и дефисами. Почта: что-то@что-то.что-то
+PHONE_PATTERN = re.compile(r"\+?\d[\d\s\-()]{8,}\d")
+EMAIL_PATTERN = re.compile(r"[\w.\-]+@[\w\-]+\.[\w.\-]+")
+
+# Заготовки, которыми GigaChat отвечает, когда срабатывает его собственная защита.
+# Такой текст нельзя показывать ученику как ответ — включаем запасной режим.
+LLM_REFUSAL_PHRASES = [
+    "генеративные языковые модели не обладают собственным мнением",
+    "не люблю менять тему разговора",
+    "что-то в вашем вопросе меня смущает",
+]
+
+
+def mask_personal_data(text):
+    """Заменяет телефоны и почту на пометки. Возвращает (новый текст, были ли личные данные)."""
+    masked = PHONE_PATTERN.sub("[телефон скрыт]", text)
+    masked = EMAIL_PATTERN.sub("[почта скрыта]", masked)
+    return masked, masked != text
+
+
+def is_llm_refusal(answer):
+    """True, если нейросеть вернула свою стандартную заготовку вместо ответа."""
+    lowered = answer.lower()
+    return any(phrase in lowered for phrase in LLM_REFUSAL_PHRASES)
 
 # Служебные метки: нейросеть пишет их вместо ответа, а агент решает, что делать
 MARK_NOT_IN_KB = "[НЕТ_В_БАЗЕ]"
@@ -131,7 +162,11 @@ def handle_message(message):
         return result(build_report(), None, None, case_id)
 
     log_event(case_id, "Обращение получено")
+    # Личные данные скрываем ДО всего остального: они не уходят ни в нейросеть, ни дальше
+    message, had_personal_data = mask_personal_data(message)
     res = decide(message, case_id)
+    if had_personal_data:
+        res["reply"] = PERSONAL_DATA_WARNING + "\n\n" + res["reply"]
     if res.get("llm_error"):
         # F9: нейросеть недоступна — записываем сбой в журнал (без подробностей и личных данных)
         log_event(case_id, "Сбой нейросети, запасной режим")
@@ -190,6 +225,8 @@ def decide(message, case_id):
     # Обычный вопрос: сначала спрашиваем нейросеть, при сбое — запасной режим (F9)
     try:
         llm_answer = ask_llm(SYSTEM_PROMPT, text)
+        if is_llm_refusal(llm_answer):
+            raise LLMError("Нейросеть вернула стандартную заготовку вместо ответа")
     except LLMError as error:
         res = answer_without_llm(text, entry, category, case_id)
         res["llm_error"] = str(error)  # чтобы записать сбой в журнал
