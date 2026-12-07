@@ -45,6 +45,20 @@
           {% endif %}
         </td>
       </tr>
+      <!-- Вторая строка обращения: поле для ответа ученику или уже отправленный ответ -->
+      <tr>
+        <td colspan="7">
+          {% if t.reply %}
+          <p style="margin:0"><b>Ответ отправлен ученику:</b> {{ t.reply }}</p>
+          {% elif t.status != CLOSED %}
+          <form method="post" action="/operator/reply" style="display:flex;gap:8px;align-items:flex-start">
+            <input type="hidden" name="case_id" value="{{ t.case_id }}">
+            <textarea class="fld" name="reply" rows="2" placeholder="Ответ ученику — он появится у него в чате" aria-label="Ответ ученику" required style="margin:0"></textarea>
+            <button class="btn" type="submit" style="white-space:nowrap">Отправить ответ</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
       {% endfor %}
     </table>
     {% else %}

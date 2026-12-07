@@ -101,3 +101,23 @@
   font: inherit;
   cursor: pointer;
 }
+
+/* Ответ сотрудника — отдельный цвет, чтобы его было видно среди ответов бота */
+.chat-msg.operator {
+  background: var(--rose);
+  align-self: flex-start;
+  border-left: 4px solid var(--sage-d);
+}
+
+/* Красная точка на кнопке чата: пришёл ответ, а чат закрыт */
+#chat-toggle.has-news::after {
+  content: "";
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #d9534f;
+  border: 2px solid #fff;
+}

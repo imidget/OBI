@@ -55,6 +55,28 @@ def list_tickets():
     return sorted(_load(), key=lambda t: t["created"], reverse=True)
 
 
+def set_reply(case_id, reply):
+    """Сохраняет ответ сотрудника и закрывает обращение. Возвращает True, если обращение нашлось."""
+    reply = reply.strip()[:2000]
+    if not reply:
+        return False
+    with _lock:
+        tickets = _load()
+        for ticket in tickets:
+            if ticket["case_id"] == case_id:
+                ticket["reply"] = reply
+                ticket["status"] = CLOSED
+                _save(tickets)
+                return True
+    return False
+
+
+def get_replies(case_ids):
+    """Ответы сотрудников для указанных обращений: словарь «номер → текст ответа»."""
+    wanted = set(case_ids)
+    return {t["case_id"]: t["reply"] for t in _load() if t["case_id"] in wanted and t.get("reply")}
+
+
 def set_status(case_id, status):
     """Меняет статус обращения. Возвращает True, если обращение нашлось."""
     if status not in STATUSES:
