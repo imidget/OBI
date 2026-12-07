@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Панель сотрудника — Вектор успеха</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body style="display:block">
+<main style="max-width:1100px;margin:0 auto">
+
+  <div class="row">
+    <h1 style="margin:0">Обращения, переданные человеку</h1>
+    <form method="post" action="/operator/logout"><button class="btn alt" type="submit">Выйти</button></form>
+  </div>
+
+  <!-- Сводка по статусам -->
+  <div class="grid" style="margin:18px 0">
+    {% for status, count in counts.items() %}
+    <div class="card"><h3>{{ count }}</h3><p>{{ status }}</p></div>
+    {% endfor %}
+  </div>
+
+  <div class="card" style="overflow-x:auto">
+    {% if tickets %}
+    <table>
+      <tr><th>Номер</th><th>Время</th><th>Кому</th><th>Категория</th><th>Текст обращения</th><th>Статус</th><th></th></tr>
+      {% for t in tickets %}
+      <tr>
+        <td>{{ t.case_id }}</td>
+        <td style="white-space:nowrap">{{ t.created.replace("T", " ") }}</td>
+        <td>{{ t.handoff_to }}</td>
+        <td>{{ t.category }}</td>
+        <td>{{ t.text }}</td>  <!-- Jinja экранирует текст: HTML-код из сообщения не выполнится -->
+        <td><span class="tag">{{ t.status }}</span></td>
+        <td>
+          {% if t.status != CLOSED %}
+          <form method="post" action="/operator/status" style="display:flex;gap:6px;white-space:nowrap">
+            <input type="hidden" name="case_id" value="{{ t.case_id }}">
+            {% if t.status != IN_PROGRESS %}
+            <button class="btn alt" name="status" value="{{ IN_PROGRESS }}">В работу</button>
+            {% endif %}
+            <button class="btn" name="status" value="{{ CLOSED }}">Закрыть</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </table>
+    {% else %}
+    <p>Пока нет обращений, переданных человеку.</p>
+    {% endif %}
+  </div>
+
+</main>
+</body>
+</html>

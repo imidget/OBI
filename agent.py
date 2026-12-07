@@ -5,6 +5,7 @@ import uuid
 
 from journal import log_event
 from report import build_report
+from tickets import create_ticket
 from knowledge_base import load_knowledge_base, find_answer
 from llm import ask_llm, LLMError
 from classifier import (
@@ -174,6 +175,9 @@ def handle_message(message):
     log_event(case_id, activity_name(res), category=res["category"],
               action=res["action"], handoff_to=res["handoff_to"])
     log_event(case_id, "Ответ отправлен")
+    if res["action"] == HANDED_OFF:
+        # Обращение для сотрудника: появится в панели /operator (текст уже без личных данных)
+        create_ticket(case_id, res["category"], res["handoff_to"], message.strip())
     return res
 
 

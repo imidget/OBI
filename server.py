@@ -1,8 +1,24 @@
-from flask import Flask, request, jsonify, send_from_directory
+import hmac
+import os
+import secrets
+
+from dotenv import load_dotenv
+from flask import (Flask, request, jsonify, send_from_directory, session,
+                   redirect, render_template)
 
 from agent import handle_message
+from journal import log_event
+from tickets import list_tickets, set_status, STATUSES, IN_PROGRESS, CLOSED
+
+load_dotenv()
 
 app = Flask(__name__, static_folder="web", static_url_path="")
+# Секретный ключ подписывает cookie сессии, чтобы её нельзя было подделать.
+# Если его нет в .env, создаём случайный (тогда после перезапуска сервера придётся войти заново).
+app.secret_key = os.getenv("FLASK_SECRET_KEY") or secrets.token_hex(32)
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"  # защита от запросов с чужих сайтов
+
+OPERATOR_PASSWORD = os.getenv("OPERATOR_PASSWORD")  # пароль сотрудника, хранится в .env
 
 
 @app.route("/")
@@ -18,6 +34,53 @@ def chat():
         message = ""  # защита от запроса, где вместо текста пришло что-то другое
     result = handle_message(message)  # агент решает, что ответить
     return jsonify({"reply": result["reply"], "case_id": result["case_id"]})
+
+
+# ---------- Панель сотрудника ----------
+
+@app.route("/operator")
+def operator():
+    """Страница сотрудника: форма входа или список обращений."""
+    if not OPERATOR_PASSWORD:
+        return "Панель отключена: в файле .env не задан OPERATOR_PASSWORD.", 503
+    if not session.get("operator"):
+        return render_template("login.html", error=None)
+
+    tickets = list_tickets()
+    counts = {status: sum(t["status"] == status for t in tickets) for status in STATUSES}
+    return render_template("operator.html", tickets=tickets, counts=counts,
+                           IN_PROGRESS=IN_PROGRESS, CLOSED=CLOSED)
+
+
+@app.route("/operator/login", methods=["POST"])
+def operator_login():
+    """Проверка пароля сотрудника."""
+    password = request.form.get("password", "")
+    # compare_digest сравнивает строки за одинаковое время — так пароль нельзя подобрать по скорости ответа
+    if OPERATOR_PASSWORD and hmac.compare_digest(password, OPERATOR_PASSWORD):
+        session["operator"] = True
+        return redirect("/operator")
+    return render_template("login.html", error="Неверный пароль"), 401
+
+
+@app.route("/operator/logout", methods=["POST"])
+def operator_logout():
+    session.clear()
+    return redirect("/operator")
+
+
+@app.route("/operator/status", methods=["POST"])
+def operator_status():
+    """Сотрудник меняет статус обращения: «в работе» или «закрыто»."""
+    if not session.get("operator"):
+        return redirect("/operator")
+    case_id = request.form.get("case_id", "")
+    status = request.form.get("status", "")
+    if set_status(case_id, status):
+        # Шаг процесса для журнала и анализа: сколько обращение ждало сотрудника
+        activity = "Взято в работу" if status == IN_PROGRESS else "Обращение закрыто"
+        log_event(case_id, activity)
+    return redirect("/operator")
 
 
 if __name__ == "__main__":

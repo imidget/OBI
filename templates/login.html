@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Вход для сотрудника — Вектор успеха</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body style="display:grid;place-items:center;padding:16px">
+<div class="card" style="width:100%;max-width:380px">
+  <h1>Вектор успеха</h1>
+  <p style="color:var(--mute)">Панель сотрудника поддержки</p>
+  <form method="post" action="/operator/login">
+    <input class="fld" type="password" name="password" placeholder="Пароль" aria-label="Пароль" required autofocus>
+    {% if error %}<p style="color:var(--bad);margin:6px 0">{{ error }}</p>{% endif %}
+    <button class="btn" type="submit" style="width:100%;margin-top:6px">Войти</button>
+  </form>
+</div>
+</body>
+</html>
