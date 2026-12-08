@@ -86,6 +86,10 @@ def is_llm_refusal(answer):
 MARK_NOT_IN_KB = "[НЕТ_В_БАЗЕ]"
 MARK_OFF_TOPIC = "[ВНЕ_ТЕМЫ]"
 MARK_HANDOFF = "[ПЕРЕДАТЬ_ЧЕЛОВЕКУ]"
+MARK_SOLVE = "[РЕШИТЬ_ЗАДАНИЕ]"
+
+# Похоже на служебную метку: квадратные скобки, внутри только большие буквы и «_»
+UNKNOWN_MARK_PATTERN = re.compile(r"\[[A-ZА-ЯЁ_ ]{3,}\]")
 
 
 def kb_as_text(entries):
@@ -112,6 +116,8 @@ SYSTEM_PROMPT = f"""Ты — бот-помощник школьной онлай
 - Если вопрос про платформу, но ответа в базе знаний нет — напиши только: {MARK_NOT_IN_KB}
 - Если вопрос не про платформу — напиши только: {MARK_OFF_TOPIC}
 - Если это жалоба, просьба вернуть деньги, изменить баллы или продлить дедлайн, или техническая проблема — напиши только: {MARK_HANDOFF}
+- Если просят решить задание, домашнюю работу или контрольную или дать готовые ответы — напиши только: {MARK_SOLVE}
+- Никаких других служебных меток в квадратных скобках не придумывай.
 
 База знаний:
 {kb_as_text(KB)}
@@ -245,8 +251,17 @@ def answer_from_llm(llm_answer, text, case_id):
     if MARK_NOT_IN_KB in llm_answer:
         return result("Я не нашёл точного ответа в своей базе и не хочу вас запутать.\n\n"
                       + handoff_text(SUPPORT, case_id), KNOWLEDGE, HANDED_OFF, case_id, SUPPORT)
+    if MARK_SOLVE in llm_answer:
+        return result(SOLVE_REFUSAL, SOLVE_TASK, REFUSED, case_id)
     if MARK_OFF_TOPIC in llm_answer:
         return result(NOT_FOUND, OFF_TOPIC, ANSWERED, case_id)
+    if UNKNOWN_MARK_PATTERN.search(llm_answer):
+        # Нейросеть придумала свою метку — ученику её не показываем.
+        # Если в метке речь о задании или ДЗ — отказ, иначе честно передаём человеку.
+        if any(word in llm_answer.upper() for word in ("ДЗ", "ЗАДАН", "РЕШ", "КОНТРОЛ", "ДОМАШ")):
+            return result(SOLVE_REFUSAL, SOLVE_TASK, REFUSED, case_id)
+        return result("Я не нашёл точного ответа в своей базе и не хочу вас запутать.\n\n"
+                      + handoff_text(SUPPORT, case_id), KNOWLEDGE, HANDED_OFF, case_id, SUPPORT)
     return result(llm_answer, KNOWLEDGE, ANSWERED, case_id)
 
 
