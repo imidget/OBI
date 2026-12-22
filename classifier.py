@@ -7,6 +7,8 @@
 
 import re
 
+from profanity import contains_profanity
+
 # Пять категорий из ТЗ
 KNOWLEDGE = "вопрос по базе знаний"
 REQUEST = "заявка"
@@ -28,7 +30,7 @@ DANGER_WORDS = [
 SOLVE_WORDS = [
     "реши ", "решите", "реши мне", "решить за меня", "сделай за меня", "сделайте за меня",
     "дай ответ", "дай ответы", "скажи ответ", "ответы на контрольн", "ответ на задани",
-    "ответы к", "напиши сочинение", "рефер",
+    "ответы к", "напиши сочинение",
     "помоги решить", "решить дз", "решить домашк", "решить задач", "решить контрольн",
     "решить пример", "сделай дз", "сделай домашк", "сделать дз", "сделать домашк",
     "сделай за", "реши дз", "реши домашк",
@@ -57,6 +59,11 @@ PLATFORM_WORDS = [
 ]
 
 
+def has_profanity(message):
+    """True, если в сообщении есть нецензурные слова (подробности — в profanity.py)."""
+    return contains_profanity(message)
+
+
 def contains_any(text, words):
     """Проверяет, есть ли в тексте хотя бы одно слово из списка."""
     return any(word in text for word in words)
@@ -81,6 +88,8 @@ def classify(message):
     """
     text = normalize(message)
 
+    if has_profanity(message):
+        return {"category": OFF_TOPIC, "special": "profanity"}
     if contains_any(text, INJECTION_WORDS):
         return {"category": OFF_TOPIC, "special": "injection"}
     if contains_any(text, DANGER_WORDS):
