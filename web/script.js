@@ -1,8 +1,8 @@
 const pages=[["home","Главная"],["lesson","Урок"],["rating","Рейтинг"],["review","Работа над ошибками"],["theory","Теория"],["practice","Практика"],["courses","Дополнительные курсы"],["homework","Домашнее задание"],["chat","Чат с преподавателем"],["motivation","Мотивация"],["gifts","Подарочки"],["favs","Избранное"],["sep"],["settings","Настройки"],["profile","Профиль"]];
 const nav=document.getElementById('nav');
-function buildNav(role){const p=pages.map(x=>x[0]=='chat'&&role=='teacher'?['chat','Чат с учениками']:x);if(role=='teacher')p.splice(1,0,["students","Ученики"]);
+function buildNav(role){const p=pages.filter(x=>!(role=='teacher'&&(x[0]=='motivation'||x[0]=='favs'))).map(x=>x[0]=='chat'&&role=='teacher'?['chat','Чат с учениками']:x);if(role=='teacher')p.splice(1,0,["students","Ученики"]);
 nav.innerHTML='<div class="logo">Вектор успеха</div>'+p.map(x=>x[0]=="sep"?'<div class="sep"></div>':`<button data-go="${x[0]}">${x[1]}</button>`).join('')+'<div class="sep"></div><button data-act="out">Выйти</button>'}
-function go(id){document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id==id));nav.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.go==id));scrollTo(0,0);if(cur&&cur.r=='teacher'){if(id=='rating'){rsel.value=curCls;renderRating()}if(id=='homework'){hwsel.value=curCls}}if(id=='homework')renderHW();if(id=='students')renderStudents();if(id=='chat')openChat();if(id=='home'&&cur&&cur.r=='teacher')renderTeacherHome().then(updateUnread)}
+function go(id){document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id==id));nav.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.go==id));scrollTo(0,0);if(cur&&cur.r=='teacher'){if(id=='rating'){rsel.value=curCls;renderRating()}if(id=='homework'){hwsel.value=curCls}}if(id=='homework')renderHW();if(id=='students')renderStudents();if(id=='chat')openChat();if(id=='home'&&cur&&cur.r=='teacher')renderTeacherHome().then(updateUnread);if(id=='gifts')renderGifts();if(id=='review')renderReview();if(id=='motivation')renderMotivation();if(id=='favs')renderFavs();if(id=='profile'&&cur&&cur.r=='student')renderProfileExtras()}
 document.addEventListener('click',e=>{const t=e.target.closest('[data-go]');if(t)go(t.dataset.go)});
 const Q=[["Сколько будет 50% от 80?",["20","40","60"],1],["Как записать 0,3 в процентах?",["3%","30%","0,3%"],1],["Чему равна 1/4 от 100?",["25","40","75"],0]];
 let qi=0,sc=0;
@@ -20,16 +20,17 @@ let topic="Все",ti=0;
 const list=()=>T.filter(t=>topic=="Все"||t.tag==topic);
 function showT(){chips.innerHTML=["Все","Алгебра","Геометрия"].map(c=>`<button class="btn ${c==topic?"":"alt"}" data-t="${c}">${c}</button>`).join("");
 const l=list(),t=l[ti];if(!t){ptitle.textContent="";pcount.textContent="";ptext.textContent="Задания загружаются…";return}
-ptitle.textContent=t.tag;pcount.textContent=(ti+1)+" / "+l.length;ptext.textContent=t.q;pin.value="";pres.textContent=""}
+ptitle.textContent=t.tag;pcount.textContent=(ti+1)+" / "+l.length;ptext.textContent=t.q;pin.value="";pres.textContent="";
+if(cur&&cur.r=='student'){const on=favSet.has('practice:0:'+t.i);ptitle.insertAdjacentHTML('beforeend',` <button class="fav" data-fav="practice:0:${t.i}" aria-pressed="${on}" aria-label="${on?'Убрать из избранного':'В избранное'}" title="Избранное">${on?'★':'☆'}</button>`)}}
 chips.addEventListener("click",e=>{const b=e.target.closest("[data-t]");if(b){topic=b.dataset.t;ti=0;showT()}});
 // Ответ в «Практике» проверяет сервер: так правильные ответы не лежат в браузере
 pchk.onclick=async()=>{const t=list()[ti];if(!t)return;if(!pin.value.trim()){pres.textContent="Введите ответ.";return}
 const r=await api('/api/practice/check','POST',{idx:t.i,answer:pin.value});
-pres.textContent=!r.ok?r.error:r.correct?"Верно. "+r.solution:"Пока не то. Подсказка: "+r.hint+"."};
+pres.textContent=!r.ok?r.error:r.correct?"Верно. "+r.solution:"Пока не то. Подсказка: "+r.hint+".";
+if(r.ok&&cur&&cur.r=='student')studentView()};
 pin.addEventListener("keydown",e=>{if(e.key=="Enter")pchk.click()});
 pnext.onclick=()=>{if(!list().length)return;ti=(ti+1)%list().length;showT()};
 pprev.onclick=()=>{if(!list().length)return;ti=(ti-1+list().length)%list().length;showT()};
-showT();
 // «Чат с преподавателем» теперь работает через сервер — см. раздел «Чат с преподавателем» ниже
 dk.onchange=()=>document.documentElement.dataset.theme=dk.checked?'dark':'light';
 
@@ -62,6 +63,8 @@ async function api(path, method = 'GET', body) {
 
 function esc(t) { const p = document.createElement('p'); p.textContent = t ?? ''; return p.innerHTML }
 const fmtD = d => d ? d.split('-').reverse().join('.') : '';
+// Склонение: plural(5, 'день', 'дня', 'дней') → «дней»
+const plural = (n, a, b, c) => n % 10 == 1 && n % 100 != 11 ? a : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? b : c;
 
 // ---------- Форма входа и регистрации ----------
 let role = 'student', mode = 'login';
@@ -113,6 +116,7 @@ async function enter(user) {
     pcard.innerHTML = `<h3 style="margin:0">${esc([user.surname, user.name, user.patronymic].filter(Boolean).join(' '))}</h3><span style="color:var(--mute)">Учитель</span>`;
   } else {
     rsw.hidden = true; hwform.hidden = true;
+    await loadFavs();
     await studentView();
   }
   go('home');
@@ -136,7 +140,7 @@ async function renderStudents() {
   const table = !studCls
     ? '<p>Добавьте классы, которые вы ведёте: тогда здесь появятся их ученики.</p>'
     : list.length
-      ? '<table><tr><th>Фамилия</th><th>Имя</th><th></th></tr>' + list.map(x => `<tr><td>${esc(x.surname)}</td><td>${esc(x.name)}</td><td style="text-align:right;white-space:nowrap"><button class="btn alt" data-write="${x.id}" data-who="${esc(x.surname + ' ' + x.name + ', ' + x.cls)}" style="margin-right:6px">Написать</button><button class="btn alt" data-reset="${x.id}" data-who="${esc(x.surname + ' ' + x.name + ', ' + x.cls)}">Сбросить пароль</button></td></tr>`).join('') + '</table>'
+      ? '<table><tr><th>Фамилия</th><th>Имя</th><th></th></tr>' + list.map(x => `<tr><td>${esc(x.surname)}</td><td>${esc(x.name)}</td><td style="text-align:right;white-space:nowrap"><button class="btn alt" data-points="${x.id}" data-who="${esc(x.surname + ' ' + x.name + ', ' + x.cls)}" style="margin-right:6px">Баллы</button><button class="btn alt" data-write="${x.id}" data-who="${esc(x.surname + ' ' + x.name + ', ' + x.cls)}" style="margin-right:6px">Написать</button><button class="btn alt" data-reset="${x.id}" data-who="${esc(x.surname + ' ' + x.name + ', ' + x.cls)}">Сбросить пароль</button></td></tr>`).join('') + '</table>'
       : `<p>В классе ${esc(studCls)} пока нет зарегистрированных учеников. Они появятся здесь, когда зарегистрируются и укажут этот класс.</p>`;
   slist.className = '';   // раньше это была одна карточка-список
   slist.innerHTML = `<p style="color:var(--mute);margin-top:0">Ваши классы. Нажмите на класс, чтобы увидеть его учеников.</p><div class="grid">${tiles}${addCard}</div>`
@@ -188,6 +192,21 @@ slist.addEventListener('click', async e => {
     ? `<div class="card" style="margin-bottom:14px;border-color:var(--sage)"><p style="color:var(--ink);margin:0">Временный пароль для <b>${esc(who)}</b>:</p><p style="font:600 22px/1.4 ui-monospace,Menlo,monospace;color:var(--ink);margin:8px 0;letter-spacing:.04em">${esc(r.temp_password)}</p><p style="margin:0">Сообщите его ученику лично (не в общем чате). При входе он придумает новый пароль. Больше этот пароль нигде не показывается.</p></div>`
     : `<p style="color:var(--bad)">${esc(r.error)}</p>`;
   box.scrollIntoView({ behavior: 'smooth', block: 'center' });
+});
+
+// Учитель меняет баллы ученику (например, исправляет ошибку проверки). Причина попадёт в историю баллов ученика.
+slist.addEventListener('click', async e => {
+  const b = e.target.closest('[data-points]');
+  if (!b) return;
+  const n = prompt(`Сколько баллов начислить ученику ${b.dataset.who}?\nЧтобы списать, укажите число с минусом, например -10.`);
+  if (n === null) return;
+  const delta = parseInt(n, 10);
+  if (!delta) { alert('Нужно целое число, не ноль.'); return }
+  const reason = prompt('Причина (ученик увидит её в истории баллов):');
+  if (reason === null) return;
+  const r = await api('/api/students/' + b.dataset.points + '/points', 'POST', { delta, reason });
+  const box = document.getElementById('resetbox');
+  box.innerHTML = `<div class="card" style="margin-bottom:14px"><p style="margin:0;color:${r.ok ? 'var(--ink)' : 'var(--bad)'}">${r.ok ? `Готово: ${delta > 0 ? '+' : ''}${delta} баллов, ${esc(b.dataset.who)}.` : esc(r.error)}</p></div>`;
 });
 
 // Учитель нажал «Написать» в списке учеников — открываем переписку с ним
@@ -375,7 +394,9 @@ function showMustChange(user) {
 
 function logoutView() {
   cur = null;
-  chatStudent = null; chatLastId = 0; msgs.innerHTML = ''; myClasses = []; curCls = ''; studCls = ''; // чужая переписка не остаётся на экране
+  chatStudent = null; chatLastId = 0; msgs.innerHTML = ''; myClasses = []; curCls = ''; studCls = ''; giftCls = '';
+  giftsSection.innerHTML = ''; pcard.innerHTML = ''; reviewSection.innerHTML = ''; favsSection.innerHTML = ''; motivationSection.innerHTML = '';
+  favSet = new Set(); reviewCls = ''; // данные прошлого пользователя не остаются на странице // чужая переписка не остаётся на экране
   T = []; showT(); // банк учителя с ответами не остаётся в памяти страницы
   document.body.classList.add('auth');
   drawForm();
@@ -389,27 +410,225 @@ async function studentView() {
   const me = await api('/api/me');
   if (!me.ok || !me.user) return logoutView();
   const u = me.user; cur.user = u;
-  const [rt, hw] = await Promise.all([api('/api/rating'), api('/api/homework')]);
+  const [rt, hw, rv, mo] = await Promise.all([api('/api/rating'), api('/api/homework'), api('/api/review'), api('/api/motivation')]);
   const list = rt.ok ? rt.rating : [], place = list.findIndex(x => x.id == u.id) + 1, pts = u.pts || 0;
   const hwCount = hw.ok ? hw.homework.length : 0;
   hello.textContent = 'Добрый день, ' + u.name;
   hsub.textContent = 'Спокойно и по шагам: сегодня один урок и немного практики.';
-  hgrid.innerHTML = `<div class="card go" data-go="lesson"><h3>Урок дня</h3><p>Тема 13: Дроби и проценты</p><div class="bar"><i style="width:35%"></i></div><span class="tag">1 из 3 шагов</span></div><div class="card go" data-go="practice"><h3>Практика</h3><p>Задачи в формате ОГЭ</p></div><div class="card go" data-go="review"><h3>Работа над ошибками</h3><p>3 задания на повтор</p></div><div class="card go" data-go="homework"><h3>Домашнее задание</h3><p>${hwCount} в списке</p></div><div class="card go" data-go="rating"><h3>Рейтинг ${esc(u.cls)}</h3><p>Вы на ${place} месте из ${list.length}</p></div>`;
+  const left = hw.ok ? hw.homework.reduce((n, h) => n + h.tasks.filter(t => !t.solved).length, 0) : 0;
+  const mistakes = rv.ok ? rv.items.length : 0;
+  const streak = mo.ok ? mo.streak : 0;
+  hgrid.innerHTML = `<div class="card go" data-go="homework"><h3>Домашнее задание</h3><p>${hwCount ? (left ? `Осталось решить: ${left} ${plural(left, 'задание', 'задания', 'заданий')}` : 'Всё решено — отлично!') : 'Заданий пока нет'}</p></div>`
+    + `<div class="card go" data-go="review"><h3>Работа над ошибками</h3><p>${mistakes ? `${mistakes} ${plural(mistakes, 'задание', 'задания', 'заданий')} на повтор` : 'Ошибок, которые нужно исправить, нет'}</p></div>`
+    + `<div class="card go" data-go="practice"><h3>Практика</h3><p>Задачи в формате ОГЭ</p></div>`
+    + `<div class="card go" data-go="motivation"><h3>Мотивация</h3><p>${streak ? `Серия: ${streak} ${plural(streak, 'день', 'дня', 'дней')} подряд` : 'Реши задание сегодня — начни серию'}</p>${mo.ok ? `<div class="bar"><i style="width:${Math.min(100, Math.round(mo.week_done / mo.week_goal * 100))}%"></i></div><span class="tag">Цель недели: ${Math.min(mo.week_done, mo.week_goal)} из ${mo.week_goal}</span>` : ''}</div>`
+    + `<div class="card go" data-go="rating"><h3>Рейтинг ${esc(u.cls)}</h3><p>Вы на ${place} месте из ${list.length}</p></div>`
+    + `<div class="card go" data-go="lesson"><h3>Урок дня</h3><p>Тема 13: Дроби и проценты</p></div>`;
   const solved = hw.ok ? hw.homework.reduce((n, h) => n + h.tasks.filter(t => t.solved).length, 0) : 0;
-  pcard.innerHTML = `<div class="row" style="justify-content:flex-start"><div style="width:64px;height:64px;border-radius:50%;background:var(--sky);display:grid;place-items:center;font:600 24px Lora,serif">${esc(u.name[0].toUpperCase())}</div><div><h3 style="margin:0">${esc(u.surname + ' ' + u.name)}</h3><span style="color:var(--mute)">Класс ${esc(u.cls)}</span></div></div><p>Верно решено заданий ДЗ: <b>${solved}</b><br>Баллы: <b>${pts}</b><br>Место в классе: <b>${place}</b></p>`;
+  pcard.innerHTML = `<div class="row" style="justify-content:flex-start">${avatarHTML(u, 64)}<div><h3 style="margin:0">${esc(u.surname + ' ' + u.name)} ${esc(u.emoji || '')}</h3><span style="color:var(--mute)">Класс ${esc(u.cls)}</span></div></div><p>Верно решено заданий ДЗ: <b>${solved}</b><br>Баллы: <b>${pts}</b><br>Место в классе: <b>${place}</b></p><div id="pextras"></div>`;
   rtitle.textContent = 'Рейтинг класса ' + u.cls;
   rlist.innerHTML = rankHTML(list, u.id);
-  gpts.textContent = pts;
-  document.querySelectorAll('.gift').forEach(g => {
-    const ok = pts >= +g.dataset.need;
-    g.classList.toggle('lock', !ok);
-    g.querySelector('.tag').textContent = ok ? 'Открыто' : 'Ещё ' + (g.dataset.need - pts);
-  });
+  if (document.getElementById('profile').classList.contains('on')) renderProfileExtras();
 }
+
+// Аватар: фото (если куплено), иначе первая буква имени
+let photoVer = Date.now(); // меняется после загрузки нового фото, чтобы браузер не показал старое из кэша
+function avatarHTML(u, size) {
+  const box = `width:${size}px;height:${size}px;border-radius:50%;flex:none`;
+  return u.photo
+    ? `<img src="/api/photo/${u.id}?v=${photoVer}" alt="" style="${box};object-fit:cover">`
+    : `<div style="${box};background:var(--sky);display:grid;place-items:center;font:600 ${Math.round(size * .38)}px Lora,serif;color:var(--ink)">${esc((u.name || '?')[0].toUpperCase())}</div>`;
+}
+
+// ---------- Профиль ученика: смайлик, фото, история баллов ----------
+async function renderProfileExtras() {
+  const box = document.getElementById('pextras');
+  if (!box || !cur || cur.r != 'student') return;
+  const [g, h] = await Promise.all([api('/api/gifts'), api('/api/points/history')]);
+  const owned = code => g.ok && g.items.some(i => i.code == code && i.owned);
+  let html = '';
+  if (owned('smile')) {
+    html += `<p style="margin-top:14px"><b>Смайлик у ника:</b></p><div class="row" style="justify-content:flex-start;flex-wrap:wrap;gap:4px">${g.emojis.map(e => `<button type="button" class="btn alt" data-emoji="${e}" style="padding:4px 10px;font-size:20px;${e == cur.user.emoji ? 'box-shadow:0 0 0 2px var(--sage-d)' : ''}" aria-label="Смайлик ${e}">${e}</button>`).join('')}</div>`;
+  }
+  if (owned('photo')) {
+    html += `<p style="margin-top:14px"><b>Фото профиля</b> (JPEG или PNG, до 3 МБ; его видят одноклассники и учителя):</p><input type="file" id="photoin" accept="image/jpeg,image/png"><p id="photomsg" style="margin:6px 0 0"></p>`;
+  }
+  const list = h.ok ? h.history : [];
+  html += `<h3 style="margin:18px 0 6px">История баллов</h3>` + (list.length
+    ? `<table>${list.map(x => `<tr><td style="white-space:nowrap;color:var(--mute);font-size:14px">${fmtTime(x.created)}</td><td>${esc(x.reason)}</td><td style="text-align:right;white-space:nowrap;font-weight:700;color:${x.delta > 0 ? 'var(--ok)' : 'var(--bad)'}">${x.delta > 0 ? '+' : '−'}${Math.abs(x.delta)}</td></tr>`).join('')}</table>`
+    : '<p>Пока пусто: баллы появятся, когда вы решите задания ДЗ.</p>');
+  box.innerHTML = html;
+}
+pcard.addEventListener('click', async e => {
+  const b = e.target.closest('[data-emoji]');
+  if (!b) return;
+  const r = await api('/api/profile/emoji', 'POST', { emoji: b.dataset.emoji });
+  if (r.ok) studentView();
+});
+pcard.addEventListener('change', async e => {
+  if (e.target.id != 'photoin' || !e.target.files[0]) return;
+  const msg = document.getElementById('photomsg');
+  const form = new FormData();
+  form.append('photo', e.target.files[0]);
+  msg.textContent = 'Загружаю…';
+  try {
+    const r = await (await fetch('/api/profile/photo', { method: 'POST', body: form, headers: { 'X-Vektor': '1' } })).json();
+    if (!r.ok) { msg.textContent = r.error; return }
+    photoVer = Date.now();
+    studentView();
+  } catch (err) { msg.textContent = 'Не удалось загрузить фото. Попробуйте ещё раз.' }
+});
+
+// ---------- Избранное (звёздочка у заданий) ----------
+let favSet = new Set();  // 'practice:0:3', 'hw:12:0'
+async function loadFavs() {
+  const r = await api('/api/favorites');
+  favSet = new Set(r.ok ? r.items.map(f => `${f.kind}:${f.hw_id}:${f.idx}`) : []);
+  return r.ok ? r.items : [];
+}
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-fav]');
+  if (!b || !cur || cur.r != 'student') return;
+  const [kind, hw_id, idx] = b.dataset.fav.split(':');
+  const on = !favSet.has(b.dataset.fav);
+  const r = await api('/api/favorites', 'POST', { kind, hw_id: +hw_id, idx: +idx, on });
+  if (!r.ok) return;
+  on ? favSet.add(b.dataset.fav) : favSet.delete(b.dataset.fav);
+  document.querySelectorAll(`[data-fav="${b.dataset.fav}"]`).forEach(x => { x.textContent = on ? '★' : '☆'; x.setAttribute('aria-pressed', on); x.setAttribute('aria-label', on ? 'Убрать из избранного' : 'В избранное') });
+  if (document.getElementById('favs').classList.contains('on')) renderFavs();
+});
+
+// Открыть задание: ДЗ — прокрутить к нему, практику — открыть нужную задачу
+async function openTask(kind, hw_id, idx) {
+  if (kind == 'practice') {
+    topic = 'Все'; ti = Math.max(0, list().findIndex(t => t.i == idx)); go('practice'); showT();
+    pin.focus();
+  } else {
+    hwlist.innerHTML = ''; // ждём свежий список заданий, а не старый
+    go('homework');
+    for (let k = 0; k < 20 && !document.getElementById(`t_${hw_id}_${idx}`); k++) await new Promise(r => setTimeout(r, 100));
+    const el = document.getElementById(`t_${hw_id}_${idx}`);
+    if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); const inp = document.getElementById(`a_${hw_id}_${idx}`); if (inp) inp.focus() }
+  }
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-open]');
+  if (b) { const [kind, hw_id, idx] = b.dataset.open.split(':'); openTask(kind, +hw_id, +idx) }
+});
+
+const favsSection = document.getElementById('favs');
+async function renderFavs() {
+  const items = await loadFavs();
+  favsSection.innerHTML = `<h1>Избранное</h1><p style="color:var(--mute)">Отмечайте задания звёздочкой ☆ в «Практике» и «Домашнем задании» — они соберутся здесь.</p>` + (items.length
+    ? `<div class="card">${items.map((f, i) => `<div class="rank"${i == items.length - 1 ? ' style="border:0"' : ''}><span style="flex:1"><span class="tag" style="margin-right:6px">${esc(f.title)}</span>${esc(f.q)}</span><button class="btn alt" data-open="${f.kind}:${f.hw_id}:${f.idx}">Открыть</button><button class="fav" data-fav="${f.kind}:${f.hw_id}:${f.idx}" aria-label="Убрать из избранного">★</button></div>`).join('')}</div>`
+    : '<div class="card"><p>Пока пусто.</p></div>');
+}
+
+// ---------- Работа над ошибками ----------
+const reviewSection = document.getElementById('review');
+let reviewCls = '';
+async function renderReview() {
+  if (!cur) return;
+  if (cur.r == 'teacher') {
+    if (!myClasses.length) { const c = await api('/api/classes'); myClasses = c.ok ? c.classes : [] }
+    if (!myClasses.includes(reviewCls)) reviewCls = curCls || myClasses[0] || '';
+    if (!reviewCls) { reviewSection.innerHTML = '<h1>Работа над ошибками</h1><div class="card"><p>Сначала добавьте свои классы в разделе «Ученики».</p></div>'; return }
+    const r = await api('/api/mistakes?cls=' + encodeURIComponent(reviewCls));
+    const items = r.ok ? r.items : [];
+    reviewSection.innerHTML = `<h1>Работа над ошибками</h1><p style="color:var(--mute)">Задания ДЗ, на которых класс ошибается чаще всего, — подсказка, что стоит разобрать на уроке.</p><label>Класс <select class="fld" id="reviewsel" style="max-width:200px">${myClasses.map(c => `<option${c == reviewCls ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></label>` + (items.length
+      ? `<div class="card" style="margin-top:12px;overflow-x:auto"><table><tr><th>Задание</th><th>Ошиблись учеников</th><th>Неверных ответов</th></tr>${items.map(m => `<tr><td><span class="tag" style="margin-right:6px">${esc(m.title)}, №${m.idx + 1}</span>${esc(m.q)}<div style="color:var(--mute);font-size:14px">Ответ: ${esc(m.a)}</div></td><td>${m.students}</td><td>${m.wrong}</td></tr>`).join('')}</table></div>`
+      : '<div class="card" style="margin-top:12px"><p>Ошибок в ДЗ этого класса пока нет.</p></div>');
+    return;
+  }
+  const r = await api('/api/review');
+  const items = r.ok ? r.items : [];
+  reviewSection.innerHTML = `<h1>Работа над ошибками</h1><p style="color:var(--mute)">Задания, где был неверный ответ. Когда решите верно, задание пропадёт из списка.</p>` + (items.length
+    ? `<div class="grid">${items.map(m => `<div class="card"><h3>${esc(m.title)}${m.kind == 'hw' ? `, задание ${m.idx + 1}` : ''}</h3><p style="color:var(--ink)">${esc(m.q)}</p><p>Ваш последний ответ: «${esc(m.last_answer)}»${m.tries > 1 ? ` · попыток: ${m.tries}` : ''}</p><br><button class="btn alt" data-open="${m.kind}:${m.hw_id || 0}:${m.idx}">Решить ещё раз</button></div>`).join('')}</div>`
+    : '<div class="card"><p>Ошибок, которые нужно исправить, нет. Так держать!</p></div>');
+}
+reviewSection.addEventListener('change', e => { if (e.target.id == 'reviewsel') { reviewCls = e.target.value; renderReview() } });
+
+// ---------- Мотивация ----------
+const motivationSection = document.getElementById('motivation');
+async function renderMotivation() {
+  const r = await api('/api/motivation');
+  if (!r.ok) return;
+  const pct = Math.min(100, Math.round(r.week_done / r.week_goal * 100));
+  motivationSection.innerHTML = `<h1>Мотивация</h1><div class="grid">
+<div class="card"><h3>Серия занятий</h3><p style="font:600 32px Lora,serif;color:var(--ink);margin:6px 0">${r.streak}</p><p>${r.streak ? plural(r.streak, 'день', 'дня', 'дней') + ' подряд — ' + (r.today_done ? 'сегодня уже засчитано' : 'реши задание сегодня, чтобы не прервать серию') : 'Реши хотя бы одно задание, чтобы начать серию'}</p></div>
+<div class="card"><h3>Цель недели</h3><p>Верно решить ${r.week_goal} заданий (ДЗ и практика). Сделано: ${Math.min(r.week_done, r.week_goal)} из ${r.week_goal}.</p><div class="bar"><i style="width:${pct}%"></i></div>${r.week_done >= r.week_goal ? '<span class="tag" style="background:var(--ok);color:#fff">Цель выполнена!</span>' : ''}</div>
+<div class="card"><h3>Всего решено заданий ДЗ</h3><p style="font:600 32px Lora,serif;color:var(--ink);margin:6px 0">${r.total_hw}</p></div>
+<div class="card"><h3>Мысль дня</h3><p>${esc(r.thought)}</p></div></div>`;
+}
+
+// ---------- Подарочки ----------
+const giftsSection = document.getElementById('gifts');
+async function renderGifts() {
+  if (!cur) return;
+  if (cur.r == 'teacher') return renderTeacherGifts();
+  const r = await api('/api/gifts');
+  if (!r.ok) { giftsSection.innerHTML = `<h1>Подарочки</h1><p>${esc(r.error)}</p>`; return }
+  const card = i => {
+    const short = r.pts < i.price;
+    let extra = '';
+    if (i.code == 'smile' && !i.owned) extra = `<select class="fld" data-pick="emoji" aria-label="Смайлик" style="width:auto">${r.emojis.map(e => `<option>${e}</option>`).join('')}</select>`;
+    if (i.code == 'extension') extra = r.extendable.length
+      ? `<select class="fld" data-pick="hw" aria-label="Какое ДЗ продлить">${r.extendable.map(h => `<option value="${h.id}">${esc(h.title)} (до ${fmtD(h.due)})</option>`).join('')}</select>`
+      : '<p>Сейчас нет заданий, которые можно продлить: продление покупается только до дедлайна и один раз.</p>';
+    const desc = { photo: 'После покупки загрузите фото в «Профиле».', extension: `Срок сдачи сдвигается на ${r.extension_days} дня. Только до дедлайна.`, course: 'Учитель получит сообщение и пришлёт материалы в чат.' }[i.code] || (i.from_teacher ? 'Бонус от вашего учителя.' : '');
+    const disabled = i.owned || short || (i.code == 'extension' && !r.extendable.length);
+    return `<div class="card gift${short && !i.owned ? ' lock' : ''}" data-code="${i.code}" data-bonus="${i.bonus_id || ''}"><h3>${esc(i.title)}</h3><p>${i.price} баллов${desc ? ' · ' + desc : ''}</p>${i.owned ? '' : extra}<br><button class="btn" data-buy ${disabled ? 'disabled style="opacity:.55;cursor:default"' : ''}>${i.owned ? 'Уже ваше' : short ? 'Ещё ' + (i.price - r.pts) + ' баллов' : (i.code == 'extension' && !r.extendable.length) ? 'Нечего продлить' : 'Купить'}</button><p class="giftmsg" style="margin-top:8px"></p></div>`;
+  };
+  const builtIn = r.items.filter(i => !i.from_teacher), fromTeacher = r.items.filter(i => i.from_teacher);
+  giftsSection.innerHTML = `<h1>Подарочки</h1><p style="color:var(--mute)">Баллы можно обменять на бонусы. Сейчас у вас <b>${r.pts}</b> баллов.</p><p style="color:var(--mute)">Баллы дают за домашние задания: сдано вовремя — 10 баллов за задание, опоздание до 24 часов — 5, больше 24 часов — 0.</p><div class="grid">${builtIn.map(card).join('')}</div><h2 style="margin-top:24px">Бонусы от учителя</h2>${fromTeacher.length ? `<div class="grid">${fromTeacher.map(card).join('')}</div>` : '<div class="card"><p>Учитель пока не добавил своих бонусов. Когда добавит, они появятся здесь.</p></div>'}`;
+}
+giftsSection.addEventListener('click', async e => {
+  const b = e.target.closest('[data-buy]');
+  if (!b || !cur || cur.r != 'student') return;
+  const c = b.closest('.gift'), msg = c.querySelector('.giftmsg');
+  const body = { code: c.dataset.code };
+  if (c.dataset.bonus) body.bonus_id = +c.dataset.bonus;
+  const pick = c.querySelector('[data-pick]');
+  if (pick) body[pick.dataset.pick == 'hw' ? 'hw_id' : 'emoji'] = pick.dataset.pick == 'hw' ? +pick.value : pick.value;
+  const title = c.querySelector('h3').textContent;
+  if (!confirm(`Купить «${title}»? Баллы спишутся сразу.`)) return;
+  b.disabled = true;
+  const r = await api('/api/gifts/buy', 'POST', body);
+  if (!r.ok) { msg.style.color = 'var(--bad)'; msg.textContent = r.error; b.disabled = false; return }
+  await renderGifts();
+  const again = giftsSection.querySelector(`.gift[data-code="${body.code}"]${body.bonus_id ? `[data-bonus="${body.bonus_id}"]` : ''} .giftmsg`);
+  if (again) { again.style.color = 'var(--ok)'; again.textContent = r.message }
+  studentView();
+});
+
+// Учитель в «Подарочках»: бонусы своего класса и что купили ученики
+let giftCls = '';
+async function renderTeacherGifts() {
+  if (!myClasses.length) { const c = await api('/api/classes'); myClasses = c.ok ? c.classes : [] }
+  if (!myClasses.includes(giftCls)) giftCls = curCls || myClasses[0] || '';
+  if (!giftCls) { giftsSection.innerHTML = '<h1>Подарочки</h1><div class="card"><p>Сначала добавьте свои классы в разделе «Ученики».</p></div>'; return }
+  const r = await api('/api/bonuses?cls=' + encodeURIComponent(giftCls));
+  const bon = r.ok ? r.bonuses : [], pur = r.ok ? r.purchases : [];
+  giftsSection.innerHTML = `<h1>Подарочки</h1><p style="color:var(--mute)">Добавьте классу свои бонусы за баллы. Когда ученик покупает бонус, вам приходит сообщение в «Чат с учениками».</p><label>Класс <select class="fld" id="giftsel" style="max-width:200px">${myClasses.map(c => `<option${c == giftCls ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
+<div class="card" style="margin-top:12px"><h3>Бонусы класса ${esc(giftCls)}</h3>${bon.length ? bon.map(b => `<div class="rank"><span style="flex:1">${esc(b.title)}</span><span class="tag">${b.price} баллов</span><button class="btn alt" data-delbonus="${b.id}">Удалить</button></div>`).join('') : '<p>Своих бонусов пока нет.</p>'}
+<div class="row" style="flex-wrap:wrap;margin-top:12px"><input type="text" class="fld" id="bontitle" placeholder="Например: +1 к оценке за четверть" aria-label="Название бонуса" style="flex:2;margin:0;min-width:200px"><input type="number" class="fld" id="bonprice" placeholder="Цена" min="1" max="1000" aria-label="Цена в баллах" style="width:110px;margin:0"><button class="btn" id="bonadd">Добавить бонус</button></div><p id="bonerr" style="color:var(--bad);min-height:1.2em"></p></div>
+<div class="card" style="margin-top:14px;overflow-x:auto"><h3>Что купили ученики ${esc(giftCls)}</h3>${pur.length ? `<table><tr><th>Когда</th><th>Ученик</th><th>Что</th><th>Баллы</th></tr>${pur.map(p => `<tr><td style="white-space:nowrap">${fmtTime(p.created)}</td><td>${esc(p.surname + ' ' + p.name)}</td><td>${esc(p.title)}</td><td>${p.price}</td></tr>`).join('')}</table>` : '<p>Покупок пока нет.</p>'}</div>`;
+}
+giftsSection.addEventListener('change', e => { if (e.target.id == 'giftsel') { giftCls = e.target.value; renderTeacherGifts() } });
+giftsSection.addEventListener('click', async e => {
+  if (!cur || cur.r != 'teacher') return;
+  const d = e.target.closest('[data-delbonus]');
+  if (d) { if (confirm('Удалить бонус? Ученики больше не смогут его купить.')) { await api('/api/bonuses/' + d.dataset.delbonus, 'DELETE', {}); renderTeacherGifts() } return }
+  if (e.target.closest('#bonadd')) {
+    const r = await api('/api/bonuses', 'POST', { cls: giftCls, title: bontitle.value.trim(), price: parseInt(bonprice.value, 10) });
+    if (!r.ok) { bonerr.textContent = r.error; return }
+    renderTeacherGifts();
+  }
+});
 
 function rankHTML(list, meId) {
   return list.length
-    ? list.map((x, i) => `<div class="rank"${i == list.length - 1 ? ' style="border:0"' : ''}><b>${i + 1}</b><span style="flex:1">${esc(x.surname + ' ' + x.name)}${x.id == meId ? ' (вы)' : ''}</span><span class="tag">Баллы: ${x.pts || 0}</span></div>`).join('')
+    ? list.map((x, i) => `<div class="rank"${i == list.length - 1 ? ' style="border:0"' : ''}><b>${i + 1}</b>${x.photo ? avatarHTML(x, 30) : ''}<span style="flex:1">${esc(x.surname + ' ' + x.name)} ${esc(x.emoji || '')}${x.id == meId ? ' (вы)' : ''}</span><span class="tag">Баллы: ${x.pts || 0}</span></div>`).join('')
     : '<p>В этом классе пока нет учеников.</p>';
 }
 
@@ -478,7 +697,7 @@ async function renderHW() {
   const r = await api('/api/homework' + (t ? '?cls=' + encodeURIComponent(curCls) : ''));
   if (!r.ok) { hwlist.innerHTML = `<div class="card"><p>${esc(r.error)}</p></div>`; return }
   const l = r.homework;
-  hwlist.innerHTML = l.length ? l.map(h => `<div class="card" style="margin-bottom:12px"><div class="row"><h3 style="margin:0">${esc(h.title)}</h3>${t ? `<button class="btn alt" data-del="${h.id}" aria-label="Удалить задание">Удалить</button>` : ''}</div>${h.text ? `<p style="white-space:pre-wrap;color:var(--ink)">${esc(h.text)}</p>` : ''}${h.tasks.map((k, i) => `<div style="border-top:1px solid var(--line);padding:10px 0"><div style="color:var(--ink)">${i + 1}. ${esc(k.q)}</div>${t ? `<div style="color:var(--mute);font-size:14px;margin-top:4px">Ответ: ${esc(k.a)}</div>` : (k.solved ? `<p style="margin:6px 0 0"><span class="tag" style="background:var(--ok);color:#fff">Решено</span></p>` : `<div class="row" style="margin-top:8px"><input type="text" class="fld" style="margin:0" id="a_${h.id}_${i}" placeholder="Ваш ответ" aria-label="Ответ на задание ${i + 1}"><button class="btn" data-chk="${h.id}:${i}">Проверить</button></div><p id="r_${h.id}_${i}" style="margin:6px 0 0"></p>`)}</div>`).join('')}<span class="tag">${h.due ? 'Сдать до ' + fmtD(h.due) : 'Без срока'}</span></div>`).join('')
+  hwlist.innerHTML = l.length ? l.map(h => `<div class="card" style="margin-bottom:12px"><div class="row"><h3 style="margin:0">${esc(h.title)}</h3>${t ? `<button class="btn alt" data-del="${h.id}" aria-label="Удалить задание">Удалить</button>` : ''}</div>${h.text ? `<p style="white-space:pre-wrap;color:var(--ink)">${esc(h.text)}</p>` : ''}${h.tasks.map((k, i) => `<div style="border-top:1px solid var(--line);padding:10px 0"><div style="color:var(--ink)" id="t_${h.id}_${i}">${i + 1}. ${esc(k.q)}${t ? '' : (() => { const key = 'hw:' + h.id + ':' + i, on = favSet.has(key); return ` <button class="fav" data-fav="${key}" aria-pressed="${on}" aria-label="${on ? 'Убрать из избранного' : 'В избранное'}" title="Избранное">${on ? '★' : '☆'}</button>` })()}</div>${t ? `<div style="color:var(--mute);font-size:14px;margin-top:4px">Ответ: ${esc(k.a)}</div>` : (k.solved ? `<p style="margin:6px 0 0"><span class="tag" style="background:var(--ok);color:#fff">Решено</span></p>` : `<div class="row" style="margin-top:8px"><input type="text" class="fld" style="margin:0" id="a_${h.id}_${i}" placeholder="Ваш ответ" aria-label="Ответ на задание ${i + 1}"><button class="btn" data-chk="${h.id}:${i}">Проверить</button></div><p id="r_${h.id}_${i}" style="margin:6px 0 0"></p>`)}</div>`).join('')}<span class="tag">${h.due ? 'Сдать до ' + fmtD(h.due) : 'Без срока'}</span>${h.extended ? ` <span class="tag" style="background:var(--sky)">${h.extended == 'gift' ? 'срок продлён за баллы' : 'срок продлил учитель'}</span>` : ''}</div>`).join('')
     : `<div class="card"><p>${t ? 'Для класса ' + esc(curCls) + ' заданий пока нет.' : 'Домашних заданий для вашего класса пока нет.'}</p></div>`;
   if (t) renderProgress(l);
 }
@@ -496,7 +715,22 @@ async function renderProgress(hl) {
     }).join('');
     return `<tr><td>${esc(u.surname + ' ' + u.name)}</td>${cells}<td><b>${Math.round(d / n * 100)}%</b></td></tr>`;
   }).join('') + '</table>' : '<p>В этом классе пока нет учеников.</p>') + '</div>';
+  if (!sl.length) return;
+  // Продление срока отдельному ученику (исключение — например, по справке о болезни)
+  const [st, ex] = await Promise.all([api('/api/students'), api('/api/extensions?cls=' + encodeURIComponent(curCls))]);
+  const studs = (st.ok ? st.students : []).filter(x => x.cls == curCls);
+  const exts = ex.ok ? ex.extensions : [];
+  const nameOf = id => { const x = studs.find(s => s.id == id); return x ? x.surname + ' ' + x.name : '?' };
+  const hwOf = id => { const h = hl.find(h => h.id == id); return h ? h.title : '?' };
+  hwprog.insertAdjacentHTML('beforeend', `<div class="card" style="margin-top:14px"><h3>Продлить срок ученику</h3><p>Как исключение, например по справке о болезни. Баллы за задания будут считаться по новому сроку.</p><div class="row" style="flex-wrap:wrap;justify-content:flex-start;margin-top:8px"><select class="fld" id="exstud" style="width:auto;margin:0" aria-label="Ученик">${studs.map(x => `<option value="${x.id}">${esc(x.surname + ' ' + x.name)}</option>`).join('')}</select><select class="fld" id="exhw" style="width:auto;margin:0" aria-label="Задание">${hl.map(h => `<option value="${h.id}">${esc(h.title)}</option>`).join('')}</select><input type="date" class="fld" id="exdue" style="width:auto;margin:0" aria-label="Новый срок"><button class="btn" id="exbtn">Продлить</button></div><p id="exmsg" style="min-height:1.2em"></p>${exts.length ? `<p style="margin-top:8px"><b>Личные сроки:</b><br>${exts.map(x => `${esc(nameOf(x.user_id))} — «${esc(hwOf(x.hw_id))}» до ${fmtD(x.due)} (${x.source == 'gift' ? 'куплено за баллы' : 'продлил учитель'})`).join('<br>')}</p>` : ''}</div>`);
 }
+hwprog.addEventListener('click', async e => {
+  if (!e.target.closest('#exbtn')) return;
+  if (!exdue.value) { exmsg.textContent = 'Выберите новую дату.'; return }
+  const r = await api('/api/homework/' + exhw.value + '/extend', 'POST', { student_id: +exstud.value, due: exdue.value });
+  if (!r.ok) { exmsg.style.color = 'var(--bad)'; exmsg.textContent = r.error; return }
+  renderHW();
+});
 
 hwadd.onclick = async () => {
   const items = bankItems();
@@ -529,7 +763,7 @@ hwlist.addEventListener('click', async e => {
   const r = await api('/api/homework/check', 'POST', { hw_id: +id, idx: +i, answer: input.value });
   b.disabled = false;
   if (!r.ok) { out.textContent = r.error; return }
-  if (!r.correct) { out.textContent = r.hint ? 'Пока не то. Подсказка: ' + r.hint + '.' : 'Пока не то. Проверьте вычисления.'; return }
+  if (!r.correct) { out.textContent = r.hint ? 'Пока не то. Подсказка: ' + r.hint + '.' : 'Пока не то. Проверьте вычисления.'; studentView(); return }
   out.textContent = 'Верно.' + (r.solution ? ' ' + r.solution : '') +
     (r.already ? '' : (r.awarded ? ' +' + r.awarded + ' баллов' : ' Срок сдачи прошёл больше 24 часов назад, баллы не начислены.'));
   input.disabled = true; b.hidden = true;
@@ -545,4 +779,5 @@ document.addEventListener('click', e => {
 
 // ---------- Запуск: если пользователь уже вошёл, сразу открываем платформу ----------
 drawForm();
+showT();
 api('/api/me').then(r => { if (r.ok && r.user) enter(r.user) });

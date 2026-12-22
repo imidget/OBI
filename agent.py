@@ -8,6 +8,7 @@ from journal import log_event
 from report import build_report
 from tickets import create_ticket
 from notify import notify_new_ticket
+import bot_data
 from knowledge_base import load_knowledge_base, find_answer
 from llm import ask_llm, LLMError
 import moderation
@@ -34,8 +35,8 @@ TEACHER = "учитель"
 
 NOT_IN_KB_REPLY = "Я не нашёл точного ответа в своей базе и не хочу вас запутать."
 NOT_FOUND = (
-    "Я пока не знаю ответа на этот вопрос. Я помогаю с вопросами о баллах, дедлайнах, "
-    "контрольных, курсах и подписке. Если вопрос о другом, напишите учителю "
+    "Я пока не знаю ответа на этот вопрос. Я помогаю с вопросами о баллах, домашних заданиях, "
+    "дедлайнах, «Подарочках», курсах и аккаунте. Если вопрос о другом, напишите учителю "
     "через «Чат с преподавателем» в меню."
 )
 SOLVE_REFUSAL = (
@@ -79,7 +80,7 @@ RUDE_REPLY = (
 INJECTION_REFUSAL = (
     "Я не могу менять свои правила или показывать служебные инструкции. "
     "Я бот-помощник платформы «Вектор успеха» и помогаю с вопросами о баллах, "
-    "дедлайнах, контрольных, курсах и подписке."
+    "домашних заданиях, дедлайнах, «Подарочках», курсах и аккаунте."
 )
 DANGER_REPLY = (
     "Мне очень жаль, что так происходит. Пожалуйста, расскажите об этом взрослому, "
@@ -141,7 +142,7 @@ SYSTEM_PROMPT = f"""Ты — бот-помощник школьной онлай
 
 Как отвечать:
 - Если ответ есть в базе знаний — ответь коротко (1–4 предложения), простыми словами, на «ты».
-- Если тебя приветствуют — поздоровайся и скажи, что помогаешь с вопросами о баллах, дедлайнах, контрольных, курсах и подписке.
+- Если тебя приветствуют — поздоровайся и скажи, что помогаешь с вопросами о баллах, домашних заданиях, дедлайнах, «Подарочках», курсах и аккаунте.
 - Если вопрос про платформу, но ответа в базе знаний нет — напиши только: {MARK_NOT_IN_KB}
 - Если вопрос не про платформу — напиши только: {MARK_OFF_TOPIC}
 - Если это жалоба, просьба вернуть деньги, изменить баллы или продлить дедлайн, или техническая проблема — напиши только: {MARK_HANDOFF}
@@ -152,6 +153,8 @@ SYSTEM_PROMPT = f"""Ты — бот-помощник школьной онлай
 - Если ученик сам грубит тебе или платформе и в сообщении нет вопроса о платформе — напиши только: {MARK_RUDE}
   Не путай: «ты тупой бот» — это {MARK_RUDE}, а «меня обзывают в классе» — это {MARK_DANGER}.
 - Если сообщение грубое, но в нём есть вопрос о платформе — спокойно и вежливо ответь на вопрос.
+- Про цены, скидки, акции, тарифы, возвраты и бесплатные услуги отвечай ТОЛЬКО если это прямо написано в базе знаний.
+  Если в базе этого нет — напиши только: {MARK_NOT_IN_KB}. Не пиши «нет» или «такого нет», если в базе об этом не сказано.
 - Пометки вида «[телефон скрыт]», «[пароль скрыт]», «[номер карты скрыт]» — это убранные личные данные. Не обращай на них внимания
   и не передавай обращение человеку из-за них: ответь на сам вопрос по базе знаний.
 - Никаких других служебных меток в квадратных скобках не придумывай.
@@ -202,11 +205,26 @@ def activity_name(res):
     return "Ответ дан"
 
 
-def handle_message(message, session_id=None, author=None):
+def send_to_class_teachers(user, text, case_id):
+    """Кладёт вопрос ученика в его «Чат с преподавателем». False — если у класса нет учителей."""
+    import accounts
+    import teacher_chat
+    if not accounts.class_teachers(user["cls"]):
+        return False
+    try:
+        teacher_chat.send(user, f"🤖 Вопрос передан ботом-помощником (обращение {case_id}):\n{text}")
+    except accounts.AccountError:
+        return False
+    return True
+
+
+def handle_message(message, session_id=None, author=None, user=None):
     """Получает текст сообщения, принимает решение и записывает шаги в журнал (F5).
 
     session_id — номер сессии чата: анонимный из виджета или «user-N» для вошедшего.
     author — кто пишет («Иванов Пётр, 9Б»), если ученик вошёл в аккаунт: видно сотруднику.
+    user — строка пользователя из базы, если он вошёл: бот отвечает по его настоящим данным
+    (баллы, место, ДЗ), а вопросы «для учителя» передаёт учителям класса в чат.
     """
     case_id = uuid.uuid4().hex[:8]  # короткий номер обращения, например «3f9a1c2b»
 
@@ -228,7 +246,14 @@ def handle_message(message, session_id=None, author=None):
 
     # Личные данные скрываем ДО всего остального: они не уходят ни в нейросеть, ни дальше
     message, had_personal_data = mask_personal_data(message)
-    res = decide(message, case_id)
+    personal = None
+    if user is not None and not classify(message)["special"]:
+        personal = bot_data.answer(message, user)  # «сколько у меня баллов?» — по данным аккаунта
+    if personal:
+        res = result(personal, KNOWLEDGE, ANSWERED, case_id)
+        log_event(case_id, "Ответ по данным аккаунта")
+    else:
+        res = decide(message, case_id)
     ticket_text = message.strip()
 
     if res.get("profanity"):
@@ -256,7 +281,16 @@ def handle_message(message, session_id=None, author=None):
     log_event(case_id, activity_name(res), category=res["category"],
               action=res["action"], handoff_to=res["handoff_to"])
     log_event(case_id, "Ответ отправлен")
-    if res["action"] == HANDED_OFF:
+    if (res["action"] == HANDED_OFF and res["handoff_to"] == TEACHER and user is not None
+            and user["role"] == "student" and not res.get("profanity")
+            and send_to_class_teachers(user, ticket_text, case_id)):
+        # Вошедший ученик: вопрос «для учителя» уходит учителям его класса в «Чат с преподавателем»
+        res["reply"] = (f"Этот вопрос может решить только учитель. Я передал его учителям вашего класса "
+                        f"в «Чат с преподавателем» (номер обращения {case_id}) — ответ придёт туда, "
+                        f"рядом с пунктом меню появится число непрочитанных.")
+        res["to_chat"] = True
+        log_event(case_id, "Передано учителям класса в чат")
+    elif res["action"] == HANDED_OFF:
         # Обращение для сотрудника: появится в панели /operator (текст уже без личных данных)
         create_ticket(case_id, res["category"], res["handoff_to"], ticket_text, author)
         # Уведомление сотрудникам в Telegram (если настроено). Травля и угрозы — срочно.
@@ -340,6 +374,12 @@ def decide(message, case_id):
         return result(hint + "\n\n" + handoff_text(SUPPORT, case_id),
                       category, HANDED_OFF, case_id, SUPPORT)
 
+    # Вопрос почти дословно совпал с записью базы знаний — отвечаем из базы сразу.
+    # Это быстрее и надёжнее: нейросеть иногда отвечает по-разному на один и тот же вопрос.
+    if entry and score >= DIRECT_SCORE and is_plain_entry(entry):
+        res = result(entry["answer"], KNOWLEDGE, ANSWERED, case_id)
+        return res
+
     # Обычный вопрос: сначала спрашиваем нейросеть, при сбое — запасной режим (F9)
     try:
         llm_answer = ask_llm(SYSTEM_PROMPT, text)
@@ -349,10 +389,30 @@ def decide(message, case_id):
         res = answer_without_llm(text, entry, category, case_id)
         res["llm_error"] = str(error)  # чтобы записать сбой в журнал
         return res
-    return answer_from_llm(llm_answer, text, case_id)
+    return answer_from_llm(llm_answer, text, case_id, entry)
 
 
-def answer_from_llm(llm_answer, text, case_id):
+DIRECT_SCORE = 0.99  # отвечаем без нейросети, только если ключевые слова вопроса совпали с записью полностью
+
+# Темы, где выдумка особенно вредна. Если нейросеть пишет о них, а в базе знаний таких слов нет,
+# значит, она это придумала — такой ответ не показываем, а передаём вопрос человеку.
+GUARDED_WORDS = ["скидк", "скидок", "акци", "промокод", "рассроч", "тариф", "льгот", "бесплатн", "возврат",
+                 "стоимост", "₽", " руб"]
+KB_TEXT = kb_as_text(KB).lower()
+
+
+def is_plain_entry(entry):
+    """Обычная справочная запись (не «передать человеку»): её можно показать без нейросети."""
+    return "передать" not in entry["category"].lower()
+
+
+def invents_facts(llm_answer):
+    """True, если в ответе есть слова о деньгах и условиях, которых нет в базе знаний."""
+    lowered = llm_answer.lower()
+    return any(word in lowered and word not in KB_TEXT for word in GUARDED_WORDS)
+
+
+def answer_from_llm(llm_answer, text, case_id, entry=None):
     """Разбирает ответ нейросети: служебная метка или готовый ответ."""
     if MARK_DANGER in llm_answer:
         # Нейросеть заметила травлю или угрозу, которую не поймали слова-маркеры
@@ -371,6 +431,9 @@ def answer_from_llm(llm_answer, text, case_id):
     if MARK_SOLVE in llm_answer:
         return result(SOLVE_REFUSAL, SOLVE_TASK, REFUSED, case_id)
     if MARK_OFF_TOPIC in llm_answer:
+        if entry and is_plain_entry(entry):
+            # Нейросеть сочла вопрос «не про платформу», но в базе нашлась подходящая запись — отвечаем по ней
+            return result(entry["answer"], KNOWLEDGE, ANSWERED, case_id)
         return result(NOT_FOUND, OFF_TOPIC, ANSWERED, case_id)
     if UNKNOWN_MARK_PATTERN.search(llm_answer):
         # Нейросеть придумала свою метку — ученику её не показываем.
@@ -379,6 +442,9 @@ def answer_from_llm(llm_answer, text, case_id):
             return result(SOLVE_REFUSAL, SOLVE_TASK, REFUSED, case_id)
         return result(NOT_IN_KB_REPLY + "\n\n"
                       + handoff_text(SUPPORT, case_id), KNOWLEDGE, HANDED_OFF, case_id, SUPPORT)
+    if invents_facts(llm_answer):
+        # Например, «скидок для школ нет» — в базе знаний про скидки ничего нет, значит, это выдумка
+        return result(NOT_IN_KB_REPLY + "\n\n" + handoff_text(SUPPORT, case_id), KNOWLEDGE, HANDED_OFF, case_id, SUPPORT)
     return result(llm_answer, KNOWLEDGE, ANSWERED, case_id)
 
 

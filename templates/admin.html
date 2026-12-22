@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Администратор — Вектор успеха</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body style="display:block">
+<main style="max-width:1100px;margin:0 auto">
+
+  <div class="row">
+    <h1 style="margin:0">Администратор платформы</h1>
+    <form method="post" action="/admin/logout"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="btn alt" type="submit">Выйти</button></form>
+  </div>
+
+  {% if notice %}<div class="card" style="margin-top:16px;border-color:var(--sage)"><p style="margin:0;color:var(--ink)">{{ notice }}</p></div>{% endif %}
+  {% if temp %}
+  <div class="card" style="margin-top:16px;border-color:var(--sage)">
+    <p style="margin:0;color:var(--ink)">Временный пароль для <b>{{ temp.who }}</b>:</p>
+    <p style="font:600 22px/1.4 ui-monospace,Menlo,monospace;color:var(--ink);margin:8px 0;letter-spacing:.04em">{{ temp.password }}</p>
+    <p style="margin:0">Сообщите его лично. При входе нужно будет придумать новый пароль. Больше этот пароль нигде не показывается.</p>
+  </div>
+  {% endif %}
+
+  <div class="grid" style="margin:18px 0">
+    <div class="card"><h3>{{ stats.students }}</h3><p>учеников</p></div>
+    <div class="card"><h3>{{ stats.teachers }}</h3><p>учителей</p></div>
+    <div class="card"><h3>{{ stats.classes }}</h3><p>классов с учениками</p></div>
+    <div class="card"><h3>{{ stats.homework }}</h3><p>домашних заданий</p></div>
+    <div class="card"><h3>{{ stats.messages }}</h3><p>сообщений в чатах</p></div>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0">Код приглашения учителей</h2>
+    {% if invite %}
+    <p style="color:var(--ink)">Действующий код: <b style="font-family:ui-monospace,Menlo,monospace;font-size:18px">{{ invite }}</b>
+      {% if invite_from_env %}<span class="tag">из файла .env</span>{% else %}<span class="tag">задан здесь</span>{% endif %}</p>
+    <p>Сообщайте код только учителям. Если он попал к ученикам — создайте новый: старый сразу перестанет действовать.</p>
+    {% else %}
+    <p style="color:var(--bad)">Регистрация учителей закрыта: кода нет.</p>
+    {% endif %}
+    <form method="post" action="/admin/invite" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <button class="btn" name="action" value="new">Создать новый код</button>
+      {% if invite %}<button class="btn alt" name="action" value="close">Закрыть регистрацию учителей</button>{% endif %}
+      {% if not invite_from_env %}<button class="btn alt" name="action" value="env">Вернуть код из .env</button>{% endif %}
+    </form>
+  </div>
+
+  <div class="card" style="margin-top:18px;overflow-x:auto">
+    <h2 style="margin-top:0">Учителя</h2>
+    {% if teachers %}
+    <table>
+      <tr><th>ФИО</th><th>Классы</th><th>Зарегистрирован</th><th></th></tr>
+      {% for t in teachers %}
+      <tr>
+        <td>{{ t.name }}</td>
+        <td>{{ t.classes|join(", ") or "—" }}</td>
+        <td style="white-space:nowrap">{{ t.created }}</td>
+        <td style="white-space:nowrap;text-align:right">
+          <form method="post" action="/admin/reset" style="display:inline"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="user_id" value="{{ t.id }}"><button class="btn alt">Сбросить пароль</button></form>
+          <details style="display:inline-block;vertical-align:top;margin-left:6px"><summary class="btn alt" style="list-style:none;display:inline-block">Удалить…</summary>
+            <form method="post" action="/admin/delete" style="margin-top:8px"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="user_id" value="{{ t.id }}">
+              <input class="fld" name="confirm" placeholder="впишите «удалить»" aria-label="Подтверждение удаления" style="max-width:200px"><button class="btn" style="background:var(--bad)">Удалить аккаунт</button></form>
+          </details>
+        </td>
+      </tr>
+      {% endfor %}
+    </table>
+    {% else %}<p>Учителей пока нет.</p>{% endif %}
+  </div>
+
+  <div class="card" style="margin-top:18px;overflow-x:auto">
+    <h2 style="margin-top:0">Найти ученика</h2>
+    <form method="get" action="/admin" style="display:flex;gap:8px;flex-wrap:wrap">
+      <input class="fld" name="q" value="{{ q }}" placeholder="Фамилия или имя" aria-label="Фамилия или имя" style="max-width:320px;margin:0">
+      <button class="btn">Найти</button>
+    </form>
+    {% if q %}
+      {% if students %}
+      <table style="margin-top:12px">
+        <tr><th>Ученик</th><th>Класс</th><th>Баллы</th><th>Зарегистрирован</th><th></th></tr>
+        {% for s in students %}
+        <tr>
+          <td>{{ s.surname }} {{ s.name }}</td><td>{{ s.cls }}</td><td>{{ s.pts }}</td><td style="white-space:nowrap">{{ s.created[:10] }}</td>
+          <td style="white-space:nowrap;text-align:right">
+            <form method="post" action="/admin/reset" style="display:inline"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="user_id" value="{{ s.id }}"><button class="btn alt">Сбросить пароль</button></form>
+            <details style="display:inline-block;vertical-align:top;margin-left:6px"><summary class="btn alt" style="list-style:none;display:inline-block">Удалить…</summary>
+              <form method="post" action="/admin/delete" style="margin-top:8px"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="user_id" value="{{ s.id }}">
+                <input class="fld" name="confirm" placeholder="впишите «удалить»" aria-label="Подтверждение удаления" style="max-width:200px"><button class="btn" style="background:var(--bad)">Удалить аккаунт</button></form>
+            </details>
+          </td>
+        </tr>
+        {% endfor %}
+      </table>
+      {% else %}<p style="margin-top:12px">Никого не нашлось. Введите хотя бы 2 буквы фамилии или имени.</p>{% endif %}
+    {% endif %}
+  </div>
+
+  <p style="color:var(--mute);font-size:13px;margin-top:18px">Удаление аккаунта стирает его баллы, решения, покупки и переписку. Отменить его нельзя.</p>
+</main>
+</body>
+</html>

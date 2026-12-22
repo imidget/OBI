@@ -21,5 +21,5 @@ if __name__ == "__main__":
     print(f"Сервер запущен: http://{HOST}:{PORT}  (потоков: {THREADS})")
     serve(app, host=HOST, port=PORT, threads=THREADS,
           channel_timeout=30,                 # обрывать «зависшие» соединения через 30 с
-          max_request_body_size=16 * 1024,    # не больше 16 КБ на запрос
+          max_request_body_size=4 * 1024 * 1024,  # до 4 МБ (фото профиля); остальное сервер ограничивает 16 КБ
           ident=None)                         # не сообщать, какой сервер работает

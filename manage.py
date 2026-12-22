@@ -5,7 +5,7 @@
     python manage.py reset-student ID         — временный пароль ученику
     python manage.py delete-user ID           — удалить аккаунт (с баллами и решениями)
 
-Номер (ID) показывает команда teachers, у учеников — раздел «Ученики» в панели учителя.
+Номер (ID) показывает команда teachers. То же самое удобнее делать в браузере: /admin.
 """
 
 import sys
@@ -40,9 +40,8 @@ def delete(user_id):
     name = accounts.display_name(user)
     if input(f"Удалить {name}? Это нельзя отменить. Напишите «да»: ").strip().lower() != "да":
         sys.exit("Отменено.")
-    with connect() as conn:
-        conn.execute("DELETE FROM solved WHERE user_id = ?", (user_id,))
-        conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
+    from admin import delete_user
+    delete_user(user_id)  # то же удаление, что и в админке: вместе с баллами, решениями, перепиской
     print("Удалено.")
 
 

@@ -23,6 +23,7 @@ from db import connect
 MOSCOW = ZoneInfo("Europe/Moscow")
 STUDENT, TEACHER = "student", "teacher"
 MIN_PASSWORD = {STUDENT: 6, TEACHER: 10}
+MAX_CLASS_SIZE = 40  # не больше 40 учеников в одном классе
 POINTS_ON_TIME, POINTS_LATE = 10, 5  # баллы за задание: вовремя / опоздание до 24 часов
 
 CLASS_PATTERN = re.compile(r"^(\d{1,2})([А-ЯЁ])$")
@@ -71,7 +72,8 @@ def public_user(row):
         return None
     user = {"id": row["id"], "role": row["role"]}
     if row["role"] == STUDENT:
-        user.update(surname=row["surname"], name=row["name"], cls=row["cls"], pts=row["pts"])
+        user.update(surname=row["surname"], name=row["name"], cls=row["cls"], pts=row["pts"],
+                    emoji=row["emoji"] or "", photo=bool(row["photo"]))
     else:
         user.update(surname=row["surname"], name=row["name"], patronymic=row["patronymic"] or "")
     user["must_change"] = bool(row["must_change"])
@@ -92,6 +94,24 @@ def display_name(row):
     return f"учитель {full_name(row)}"
 
 
+# ---------- Код приглашения учителей ----------
+
+def invite_code():
+    """Действующий код: заданный администратором в админке, иначе из .env. Пусто — регистрация закрыта."""
+    with connect() as conn:
+        row = conn.execute("SELECT value FROM settings WHERE key = 'invite_code'").fetchone()
+    return row["value"] if row else os.getenv("TEACHER_INVITE_CODE", "")
+
+
+def set_invite_code(value):
+    """value — новый код; "" — закрыть регистрацию учителей; None — вернуть код из .env."""
+    with connect() as conn:
+        if value is None:
+            conn.execute("DELETE FROM settings WHERE key = 'invite_code'")
+        else:
+            conn.execute("INSERT OR REPLACE INTO settings VALUES ('invite_code', ?)", (value,))
+
+
 # ---------- Регистрация и вход ----------
 
 def register(role, data):
@@ -105,7 +125,7 @@ def register(role, data):
         key = student_key(surname, name, cls)
         fields = {"cls": cls, "patronymic": None}
     elif role == TEACHER:
-        invite = os.getenv("TEACHER_INVITE_CODE", "")
+        invite = invite_code()
         if not invite:
             raise AccountError("Регистрация учителей закрыта. Обратитесь к администратору платформы.")
         if not hmac.compare_digest((data.get("code") or "").strip().encode(), invite.encode()):
@@ -125,6 +145,12 @@ def register(role, data):
 
     with connect() as conn:
         exists = conn.execute("SELECT 1 FROM users WHERE role = ? AND key = ?", (role, key)).fetchone()
+        if role == STUDENT and not exists:
+            size = conn.execute("SELECT COUNT(*) FROM users WHERE role = ? AND cls = ?",
+                                (STUDENT, fields["cls"])).fetchone()[0]
+            if size >= MAX_CLASS_SIZE:
+                raise AccountError(f"В классе {fields['cls']} уже {MAX_CLASS_SIZE} учеников — это максимум. "
+                                   "Проверьте класс или обратитесь к учителю.")
         if exists:
             raise AccountError("Такой аккаунт уже есть. Перейдите во вкладку «Вход».")
         cur = conn.execute(
@@ -252,23 +278,35 @@ def delete_homework(hw_id):
     with connect() as conn:
         conn.execute("DELETE FROM homework WHERE id = ?", (hw_id,))
         conn.execute("DELETE FROM solved WHERE hw_id = ?", (hw_id,))
+        conn.execute("DELETE FROM extensions WHERE hw_id = ?", (hw_id,))
+
+
+def personal_due(conn, hw_row, user_id):
+    """Срок сдачи для ученика: личный (продление), если есть, иначе общий."""
+    ext = conn.execute("SELECT due, source FROM extensions WHERE hw_id = ? AND user_id = ?",
+                       (hw_row["id"], user_id)).fetchone()
+    return (ext["due"], ext["source"]) if ext else (hw_row["due"], None)
 
 
 def list_homework(cls, with_answers, user_id=None):
-    """Задания класса. Ученику — без ответов и решений, зато с отметкой, что уже решено."""
+    """Задания класса. Ученику — без ответов и решений, зато с отметкой, что решено, и личным сроком."""
     cls = normalize_class(cls)
     with connect() as conn:
         rows = conn.execute("SELECT * FROM homework WHERE cls = ? ORDER BY id DESC", (cls,)).fetchall()
-        solved = set()
+        solved, dues = set(), {}
         if user_id:
             solved = {(r["hw_id"], r["idx"]) for r in conn.execute(
                 "SELECT hw_id, idx FROM solved WHERE user_id = ?", (user_id,))}
+            dues = {r["id"]: personal_due(conn, r, user_id) for r in rows}
     result = []
     for r in rows:
         tasks = json.loads(r["tasks"])
         if not with_answers:
             tasks = [{"q": t["q"], "solved": (r["id"], i) in solved} for i, t in enumerate(tasks)]
-        result.append({"id": r["id"], "title": r["title"], "text": r["text"], "due": r["due"], "tasks": tasks})
+        item = {"id": r["id"], "title": r["title"], "text": r["text"], "due": r["due"], "tasks": tasks}
+        if user_id:
+            item["due"], item["extended"] = dues[r["id"]]
+        result.append(item)
     return result
 
 
@@ -292,7 +330,7 @@ def check_answer(user_row, hw_id, idx, answer):
         # баллы дважды, даже если ученик нажмёт «Проверить» два раза одновременно.
         conn.execute("BEGIN IMMEDIATE")
         try:
-            pts_for_task = points_for(hw["due"])
+            pts_for_task = points_for(personal_due(conn, hw, user_row["id"])[0])
             cur = conn.execute("INSERT OR IGNORE INTO solved VALUES (?, ?, ?, ?, ?)",
                                (user_row["id"], hw_id, idx, pts_for_task,
                                 datetime.now().isoformat(timespec="seconds")))
@@ -300,6 +338,9 @@ def check_answer(user_row, hw_id, idx, answer):
             awarded = 0 if already else pts_for_task
             if awarded:
                 conn.execute("UPDATE users SET pts = pts + ? WHERE id = ?", (awarded, user_row["id"]))
+                conn.execute("INSERT INTO points_log (user_id, delta, reason, created) VALUES (?, ?, ?, ?)",
+                             (user_row["id"], awarded, f"Домашнее задание «{hw['title']}», задание {idx + 1}",
+                              datetime.now().isoformat(timespec="seconds")))
             conn.execute("COMMIT")
         except Exception:
             conn.execute("ROLLBACK")
@@ -314,10 +355,11 @@ def rating(cls):
     cls = normalize_class(cls)
     with connect() as conn:
         rows = conn.execute(
-            "SELECT id, surname, name, pts FROM users WHERE role = ? AND cls = ? "
+            "SELECT id, surname, name, pts, emoji, photo FROM users WHERE role = ? AND cls = ? "
             "ORDER BY pts DESC, surname COLLATE NOCASE", (STUDENT, cls)).fetchall()
     rows = sorted(rows, key=lambda r: (-r["pts"], r["surname"].lower()))  # NOCASE не знает русских букв
-    return [{"id": r["id"], "surname": r["surname"], "name": r["name"], "pts": r["pts"]} for r in rows]
+    return [{"id": r["id"], "surname": r["surname"], "name": r["name"], "pts": r["pts"],
+             "emoji": r["emoji"] or "", "photo": bool(r["photo"])} for r in rows]
 
 
 # ---------- Классы учителя ----------

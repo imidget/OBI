@@ -6,10 +6,12 @@
 
 from functools import wraps
 
-from flask import Blueprint, jsonify, request, session
+from flask import Blueprint, jsonify, request, send_file, session
 
 import accounts
+import activity
 import bank
+import gifts
 import teacher_chat
 import ratelimit
 from accounts import AccountError, STUDENT, TEACHER
@@ -68,10 +70,20 @@ def need(role=None):
     return wrap
 
 
+PHOTO_UPLOAD = "/api/profile/photo"
+
+
 @bp.before_request
 def json_only():
     # Изменять данные можно только JSON-запросом: чужой сайт не может отправить такой
     # запрос от имени пользователя без разрешения браузера (защита от CSRF).
+    if request.path == PHOTO_UPLOAD and request.method == "POST":
+        # Фото отправляется файлом, а не JSON. Вместо этого требуем особый заголовок:
+        # чужой сайт не может его добавить без разрешения браузера.
+        if request.headers.get("X-Vektor") != "1":
+            return error("Неверный запрос.", 400)
+        request.max_content_length = 4 * 1024 * 1024  # фото до 3 МБ (обычно запрос — до 16 КБ)
+        return None
     if request.method in ("POST", "DELETE") and not request.is_json:
         return error("Нужен JSON-запрос.", 415)
 
@@ -209,9 +221,12 @@ def homework_check(user):
     if ratelimit.hit(f"check:{user['id']}", 60, 60):  # не больше 60 проверок в минуту: защита от перебора
         return error("Слишком много попыток подряд. Подождите минуту.", 429)
     try:
-        result = accounts.check_answer(user, int(data.get("hw_id", 0)), int(data.get("idx", -1)), data.get("answer"))
+        hw_id, idx = int(data.get("hw_id", 0)), int(data.get("idx", -1))
+        result = accounts.check_answer(user, hw_id, idx, data.get("answer"))
     except (AccountError, ValueError, TypeError) as e:
         return error(str(e) if isinstance(e, AccountError) else "Неверный запрос.")
+    if not result["correct"]:
+        activity.log_attempt(user["id"], "hw", idx, data.get("answer"), False, hw_id)  # для «Работы над ошибками»
     return jsonify({"ok": True, **result})
 
 
@@ -301,6 +316,8 @@ def practice_check(user):
         result = None
     if result is None:
         return error("Задание не найдено.")
+    if user["role"] == STUDENT:
+        activity.log_attempt(user["id"], "practice", int(data.get("idx")), data.get("answer"), result["correct"])
     return jsonify({"ok": True, **result})
 
 
@@ -347,3 +364,193 @@ def messages_unread(user):
 @need(TEACHER)
 def threads(user):
     return jsonify({"ok": True, "threads": teacher_chat.threads(user["id"])})
+
+
+# ---------- Подарочки, история баллов, продления ----------
+
+def notify_class_teachers(student_row, text):
+    """Сообщение от ученика в «Чат с преподавателем» — его увидят учителя класса."""
+    try:
+        teacher_chat.send(student_row, text)
+    except AccountError:
+        pass
+
+
+@bp.get("/api/gifts")
+@need(STUDENT)
+def gifts_list(user):
+    return jsonify({"ok": True, "pts": user["pts"], "items": gifts.catalog(user), "emojis": gifts.EMOJIS,
+                    "extendable": gifts.extendable_homework(user), "extension_days": gifts.EXTENSION_DAYS})
+
+
+@bp.post("/api/gifts/buy")
+@need(STUDENT)
+def gifts_buy(user):
+    if ratelimit.hit(f"buy:{user['id']}", 10, 60):
+        return error("Слишком много покупок подряд. Подождите минуту.", 429)
+    try:
+        message, for_teacher = gifts.buy(user, request.get_json(silent=True) or {})
+    except (AccountError, ValueError) as e:
+        return error(str(e) if isinstance(e, AccountError) else "Неверный запрос.")
+    if for_teacher:
+        notify_class_teachers(user, for_teacher)
+    return jsonify({"ok": True, "message": message, "user": accounts.public_user(accounts.get_user(user["id"]))})
+
+
+@bp.post("/api/profile/emoji")
+@need(STUDENT)
+def profile_emoji(user):
+    try:
+        gifts.set_emoji(user, (request.get_json(silent=True) or {}).get("emoji"))
+    except AccountError as e:
+        return error(str(e))
+    return jsonify({"ok": True})
+
+
+@bp.post(PHOTO_UPLOAD)
+@need(STUDENT)
+def profile_photo(user):
+    if ratelimit.hit(f"photo:{user['id']}", 10, 3600):
+        return error("Слишком много загрузок. Попробуйте через час.", 429)
+    file = request.files.get("photo")
+    if file is None:
+        return error("Выберите фото.")
+    try:
+        gifts.set_photo(user, file.read(gifts.PHOTO_MAX_BYTES + 1))
+    except AccountError as e:
+        return error(str(e))
+    return jsonify({"ok": True})
+
+
+@bp.get("/api/photo/<int:user_id>")
+@need()
+def photo(user, user_id):
+    """Фото профиля видят сам ученик, его одноклассники и учителя его класса."""
+    target = accounts.get_user(user_id)
+    if target is None or target["role"] != STUDENT:
+        return error("Нет фото.", 404)
+    allowed = (user["id"] == user_id
+               or (user["role"] == STUDENT and user["cls"] == target["cls"])
+               or (user["role"] == TEACHER and accounts.teaches(user["id"], target["cls"])))
+    path = gifts.photo_path(user_id)
+    if not allowed or not path:
+        return error("Нет фото.", 404)
+    response = send_file(path, mimetype="image/jpeg", max_age=300)
+    response.headers["Cache-Control"] = "private, max-age=300"
+    return response
+
+
+@bp.get("/api/points/history")
+@need()
+def points_history(user):
+    student_id = user["id"]
+    if user["role"] == TEACHER:
+        try:
+            student_id = int(request.args.get("student", 0))
+        except ValueError:
+            return error("Неверный запрос.")
+        if not accounts.teaches_student(user["id"], student_id):
+            return error("Этот ученик не из ваших классов.", 403)
+    return jsonify({"ok": True, "history": gifts.history(student_id)})
+
+
+@bp.post("/api/students/<int:student_id>/points")
+@need(TEACHER)
+def points_adjust(user, student_id):
+    data = request.get_json(silent=True) or {}
+    try:
+        gifts.adjust_points(user, student_id, data.get("delta"), data.get("reason"))
+    except AccountError as e:
+        return error(str(e))
+    return jsonify({"ok": True})
+
+
+@bp.post("/api/homework/<int:hw_id>/extend")
+@need(TEACHER)
+def homework_extend(user, hw_id):
+    data = request.get_json(silent=True) or {}
+    try:
+        gifts.teacher_extend(user, hw_id, int(data.get("student_id") or 0), data.get("due"))
+    except (AccountError, ValueError) as e:
+        return error(str(e) if isinstance(e, AccountError) else "Неверный запрос.")
+    return jsonify({"ok": True})
+
+
+@bp.get("/api/extensions")
+@need(TEACHER)
+def extensions(user):
+    cls = request.args.get("cls", "")
+    if not accounts.teaches(user["id"], cls):
+        return not_my_class()
+    return jsonify({"ok": True, "extensions": gifts.extensions_for_class(accounts.normalize_class(cls))})
+
+
+@bp.get("/api/bonuses")
+@need(TEACHER)
+def bonuses(user):
+    cls = request.args.get("cls", "")
+    if not accounts.teaches(user["id"], cls):
+        return not_my_class()
+    cls = accounts.normalize_class(cls)
+    return jsonify({"ok": True, "bonuses": gifts.class_bonuses(cls), "purchases": gifts.class_purchases(cls)})
+
+
+@bp.post("/api/bonuses")
+@need(TEACHER)
+def bonuses_add(user):
+    data = request.get_json(silent=True) or {}
+    try:
+        gifts.add_bonus(user, data.get("cls", ""), data.get("title"), data.get("price"))
+    except AccountError as e:
+        return error(str(e))
+    return jsonify({"ok": True})
+
+
+@bp.delete("/api/bonuses/<int:bonus_id>")
+@need(TEACHER)
+def bonuses_delete(user, bonus_id):
+    try:
+        gifts.delete_bonus(user, bonus_id)
+    except AccountError as e:
+        return error(str(e), 404)
+    return jsonify({"ok": True})
+
+
+# ---------- Работа над ошибками, мотивация, избранное ----------
+
+@bp.get("/api/review")
+@need(STUDENT)
+def review(user):
+    return jsonify({"ok": True, "items": activity.review(user)})
+
+
+@bp.get("/api/mistakes")
+@need(TEACHER)
+def mistakes(user):
+    cls = request.args.get("cls", "")
+    if not accounts.teaches(user["id"], cls):
+        return not_my_class()
+    return jsonify({"ok": True, "items": activity.class_mistakes(accounts.normalize_class(cls))})
+
+
+@bp.get("/api/motivation")
+@need(STUDENT)
+def motivation(user):
+    return jsonify({"ok": True, **activity.motivation(user)})
+
+
+@bp.get("/api/favorites")
+@need(STUDENT)
+def favorites(user):
+    return jsonify({"ok": True, "items": activity.favorites(user)})
+
+
+@bp.post("/api/favorites")
+@need(STUDENT)
+def favorites_set(user):
+    data = request.get_json(silent=True) or {}
+    try:
+        activity.set_favorite(user, data.get("kind"), int(data.get("idx", -1)), data.get("hw_id"), bool(data.get("on")))
+    except (ValueError, TypeError):
+        return error("Неверный запрос.")
+    return jsonify({"ok": True})

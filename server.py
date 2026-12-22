@@ -17,6 +17,7 @@ from journal import log_event  # noqa: E402
 from feedback import rate, quality_report  # noqa: E402
 from platform_api import bp as platform_bp, current_user  # noqa: E402
 import accounts  # noqa: E402
+from admin import bp as admin_bp  # noqa: E402
 from tickets import (list_tickets, count_by_status, set_status, set_reply,  # noqa: E402
                      get_replies, IN_PROGRESS, CLOSED)
 
@@ -58,6 +59,7 @@ app.config.update(
 )
 
 app.register_blueprint(platform_bp)  # вход, домашние задания, рейтинг (platform_api.py)
+app.register_blueprint(admin_bp)     # админка /admin (admin.py)
 
 # За Caddy/nginx адрес ученика приходит в заголовке X-Forwarded-For.
 # BEHIND_PROXY=1 включаем ТОЛЬКО если сервер стоит за прокси, иначе адрес можно подделать.
@@ -67,6 +69,8 @@ if env_flag("BEHIND_PROXY"):
 OPERATOR_PASSWORD = os.getenv("OPERATOR_PASSWORD")  # пароль сотрудника, хранится в .env
 if PRODUCTION and (not OPERATOR_PASSWORD or len(OPERATOR_PASSWORD) < 12):
     sys.exit("Ошибка: OPERATOR_PASSWORD в .env должен быть не короче 12 символов.")
+if PRODUCTION and os.getenv("ADMIN_PASSWORD") and len(os.getenv("ADMIN_PASSWORD")) < 16:
+    sys.exit("Ошибка: ADMIN_PASSWORD в .env должен быть не короче 16 символов.")
 
 # Лимиты (можно поменять в .env)
 CHAT_PER_SESSION_MIN = env_int("LIMIT_CHAT_PER_SESSION_MIN", 10)  # сообщений в минуту из одного чата
@@ -96,7 +100,7 @@ def security_headers(response):
     response.headers["X-Content-Type-Options"] = "nosniff"  # браузер не «угадывает» тип файла
     response.headers["Referrer-Policy"] = "same-origin"
     response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
-    if request.path.startswith("/operator"):
+    if request.path.startswith(("/operator", "/admin")):
         response.headers["X-Frame-Options"] = "DENY"  # панель нельзя встроить в чужой сайт
         response.headers["Cache-Control"] = "no-store"  # обращения не сохраняются в кэше браузера
     if PRODUCTION:
@@ -119,7 +123,7 @@ app.jinja_env.globals["csrf_token"] = csrf_token
 
 @app.before_request
 def check_csrf():
-    if request.method == "POST" and request.path.startswith("/operator"):
+    if request.method == "POST" and request.path.startswith(("/operator", "/admin")):
         sent = request.form.get("csrf", "")
         if not sent or not hmac.compare_digest(sent, session.get("csrf", "")):
             abort(400)
@@ -184,11 +188,12 @@ def chat():
         session_id = f"user-{user['id']}"
     author = accounts.display_name(user)
 
-    result = handle_message(message, session_id or None, author=author)  # агент решает, что ответить
+    result = handle_message(message, session_id or None, author=author, user=user)  # агент решает, что ответить
     return jsonify({
         "reply": result["reply"],
         "case_id": result["case_id"],
-        "handed_off": result["handoff_to"] is not None,  # виджет будет ждать ответ сотрудника
+        # виджет будет ждать ответ сотрудника (если вопрос ушёл в чат учителей — ответ придёт туда)
+        "handed_off": result["handoff_to"] is not None and not result.get("to_chat"),
         # под ответом показываем 👍/👎 (кроме передачи человеку и ответов на мат)
         "can_rate": result["handoff_to"] is None and not result.get("profanity")
                     and result["category"] is not None,
