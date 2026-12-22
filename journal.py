@@ -42,16 +42,46 @@ def record_hash(record):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+# Последний хэш храним в памяти, чтобы не перечитывать весь журнал перед каждой записью.
+# Вместе с ним запоминаем размер файла: если файл изменили снаружи (например, при проверке
+# verify.py удалили строку), размер не совпадёт, и последнюю строку прочитаем заново.
+_cached_hash = None
+_cached_size = -1
+
+
+def _read_last_line():
+    """Читает последнюю непустую строку файла с конца, не загружая весь файл."""
+    with open(LOG_FILE, "rb") as file:
+        file.seek(0, os.SEEK_END)
+        position = file.tell()
+        tail = b""
+        while position > 0:
+            step = min(4096, position)
+            position -= step
+            file.seek(position)
+            tail = file.read(step) + tail
+            lines = tail.strip().split(b"\n")
+            if len(lines) > 1 or position == 0:
+                return lines[-1].decode("utf-8") if lines[-1] else ""
+    return ""
+
+
 def last_hash():
     """Хэш последней записи журнала или GENESIS_HASH, если журнал пуст."""
-    events = read_journal()
-    if not events:
+    global _cached_hash, _cached_size
+    size = os.path.getsize(LOG_FILE) if os.path.exists(LOG_FILE) else 0
+    if size == 0:
         return GENESIS_HASH
-    return events[-1]["hash"]
+    if _cached_hash is None or size != _cached_size:
+        line = _read_last_line()
+        _cached_hash = json.loads(line)["hash"] if line else GENESIS_HASH
+        _cached_size = size
+    return _cached_hash
 
 
 def log_event(case_id, activity, category=None, action=None, handoff_to=None):
     """Добавляет одно событие в конец журнала и связывает его с предыдущим."""
+    global _cached_hash, _cached_size
     os.makedirs(LOG_DIR, exist_ok=True)  # создаём папку logs, если её ещё нет
 
     record = {
@@ -68,6 +98,8 @@ def log_event(case_id, activity, category=None, action=None, handoff_to=None):
         record["hash"] = record_hash(record)  # хэш этой записи (вместе с prev_hash)
         with open(LOG_FILE, "a", encoding="utf-8") as file:  # "a" — дописать в конец
             file.write(json.dumps(record, ensure_ascii=False) + "\n")
+        _cached_hash = record["hash"]
+        _cached_size = os.path.getsize(LOG_FILE)
 
 
 def read_journal():

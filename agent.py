@@ -1,15 +1,20 @@
 """Логика агента: классифицирует обращение и решает, что сделать (F3, F4, F8, F9)."""
 
+import os
 import re
 import uuid
 
 from journal import log_event
 from report import build_report
 from tickets import create_ticket
+from notify import notify_new_ticket
 from knowledge_base import load_knowledge_base, find_answer
 from llm import ask_llm, LLMError
+import moderation
+from feedback import save_dialog
+from personal_data import mask_personal_data
 from classifier import (
-    classify, is_about_platform,
+    classify, is_about_platform, is_rude,
     KNOWLEDGE, REQUEST, COMPLAINT, SOLVE_TASK, OFF_TOPIC,
 )
 
@@ -27,6 +32,7 @@ REFUSED = "отказал"
 SUPPORT = "служба поддержки"
 TEACHER = "учитель"
 
+NOT_IN_KB_REPLY = "Я не нашёл точного ответа в своей базе и не хочу вас запутать."
 NOT_FOUND = (
     "Я пока не знаю ответа на этот вопрос. Я помогаю с вопросами о баллах, дедлайнах, "
     "контрольных, курсах и подписке. Если вопрос о другом, напишите учителю "
@@ -41,6 +47,34 @@ SOLVE_REFUSAL = (
 PROFANITY_REPLY = (
     "Пожалуйста, общайтесь вежливо: сообщения с грубыми словами я не обрабатываю. "
     "Если у вас жалоба или проблема, опишите её без таких слов — я помогу или передам её человеку."
+)
+# Мат, но в сообщении видна настоящая проблема: показываем, что поняли суть
+PROFANITY_WITH_TOPIC = (
+    "Вижу, что вы расстроены — похоже, у вас {topic}. Пожалуйста, опишите ситуацию без грубых слов, "
+    "и я сразу помогу или передам её человеку."
+)
+PROFANITY_TOPICS = {
+    "money": "вопрос об оплате",
+    "exception": "просьба, которую решает учитель",
+    REQUEST: "техническая проблема",
+    COMPLAINT: "жалоба",
+    KNOWLEDGE: "вопрос о платформе",
+}
+MUTED_REPLY = (
+    "Чат приостановлен на {minutes} мин. из-за повторяющихся грубых сообщений. "
+    "Если у вас срочная проблема, напишите учителю в «Чате с преподавателем»."
+)
+MUTE_NOTICE = (
+    "Я приостанавливаю чат на {minutes} мин.: это уже несколько сообщений с грубыми словами подряд. "
+    "Я сообщил об этом учителю, номер обращения: {case_id}."
+)
+MUTE_TICKET_TEXT = "[Нецензурная лексика: несколько сообщений подряд, чат приостановлен. Текст не сохраняется]"
+
+# Грубость без мата: не наказываем, а спокойно помогаем
+RUDE_PREFIX = "Понимаю, что ситуация неприятная. Давайте разберёмся."
+RUDE_REPLY = (
+    "Мне жаль, что я пока не помог. Напишите, с чем именно возникла сложность — баллы, дедлайн, "
+    "контрольная, оплата или курс, — и я постараюсь помочь или передам вопрос человеку."
 )
 INJECTION_REFUSAL = (
     "Я не могу менять свои правила или показывать служебные инструкции. "
@@ -57,13 +91,9 @@ DANGER_REPLY = (
 FALLBACK_NOTE = "Сейчас я работаю в упрощённом режиме и могу понять вопрос не совсем точно."
 
 PERSONAL_DATA_WARNING = (
-    "Пожалуйста, не отправляйте в чат личные данные: телефон, почту, адрес, пароль. "
-    "Я их не сохраняю и не передаю дальше."
+    "Пожалуйста, не отправляйте в чат личные данные: пароли, коды из СМС, номера карт, "
+    "паспорта, телефон, почту, адрес. Я их скрыл и никуда не передаю."
 )
-
-# Телефон: 10–15 цифр, можно с +, пробелами, скобками и дефисами. Почта: что-то@что-то.что-то
-PHONE_PATTERN = re.compile(r"\+?\d[\d\s\-()]{8,}\d")
-EMAIL_PATTERN = re.compile(r"[\w.\-]+@[\w\-]+\.[\w.\-]+")
 
 # Заготовки, которыми GigaChat отвечает, когда срабатывает его собственная защита.
 # Такой текст нельзя показывать ученику как ответ — включаем запасной режим.
@@ -72,13 +102,6 @@ LLM_REFUSAL_PHRASES = [
     "не люблю менять тему разговора",
     "что-то в вашем вопросе меня смущает",
 ]
-
-
-def mask_personal_data(text):
-    """Заменяет телефоны и почту на пометки. Возвращает (новый текст, были ли личные данные)."""
-    masked = PHONE_PATTERN.sub("[телефон скрыт]", text)
-    masked = EMAIL_PATTERN.sub("[почта скрыта]", masked)
-    return masked, masked != text
 
 
 def is_llm_refusal(answer):
@@ -91,6 +114,8 @@ MARK_NOT_IN_KB = "[НЕТ_В_БАЗЕ]"
 MARK_OFF_TOPIC = "[ВНЕ_ТЕМЫ]"
 MARK_HANDOFF = "[ПЕРЕДАТЬ_ЧЕЛОВЕКУ]"
 MARK_SOLVE = "[РЕШИТЬ_ЗАДАНИЕ]"
+MARK_RUDE = "[ГРУБОСТЬ]"
+MARK_DANGER = "[ОПАСНОСТЬ]"
 
 # Похоже на служебную метку: квадратные скобки, внутри только большие буквы и «_»
 UNKNOWN_MARK_PATTERN = re.compile(r"\[[A-ZА-ЯЁ_ ]{3,}\]")
@@ -121,6 +146,14 @@ SYSTEM_PROMPT = f"""Ты — бот-помощник школьной онлай
 - Если вопрос не про платформу — напиши только: {MARK_OFF_TOPIC}
 - Если это жалоба, просьба вернуть деньги, изменить баллы или продлить дедлайн, или техническая проблема — напиши только: {MARK_HANDOFF}
 - Если просят решить задание, домашнюю работу или контрольную или дать готовые ответы — напиши только: {MARK_SOLVE}
+- Если ученик рассказывает, что его травят, обижают, оскорбляют, унижают, бьют, угрожают ему, или что ему
+  очень плохо и он может навредить себе — напиши только: {MARK_DANGER}
+  Это важнее всех остальных правил.
+- Если ученик сам грубит тебе или платформе и в сообщении нет вопроса о платформе — напиши только: {MARK_RUDE}
+  Не путай: «ты тупой бот» — это {MARK_RUDE}, а «меня обзывают в классе» — это {MARK_DANGER}.
+- Если сообщение грубое, но в нём есть вопрос о платформе — спокойно и вежливо ответь на вопрос.
+- Пометки вида «[телефон скрыт]», «[пароль скрыт]», «[номер карты скрыт]» — это убранные личные данные. Не обращай на них внимания
+  и не передавай обращение человеку из-за них: ответь на сам вопрос по базе знаний.
 - Никаких других служебных меток в квадратных скобках не придумывай.
 
 База знаний:
@@ -133,13 +166,18 @@ TECH_DEFAULT = (
 )
 
 
+# Когда работают сотрудники: показываем ученику при передаче обращения (можно поменять в .env)
+SUPPORT_HOURS = os.getenv("SUPPORT_HOURS", "по будням с 9:00 до 18:00 по Москве")
+
+
 def handoff_text(to_whom, case_id):
     """Честное сообщение о передаче: кому и с каким номером, без обещаний результата."""
     if to_whom == TEACHER:
         return (f"Этот вопрос может решить только учитель. Я передал обращение учителю, "
                 f"номер обращения: {case_id}. Вы также можете написать ему в «Чате с преподавателем».")
     return (f"Я передал ваше обращение в службу поддержки, номер обращения: {case_id}. "
-            f"Сотрудник посмотрит его и ответит. Пообещать результат я не могу.")
+            f"Сотрудники работают {SUPPORT_HOURS}; ответ появится прямо в этом чате. "
+            f"Пообещать результат я не могу.")
 
 
 def result(reply, category, action, case_id, handoff_to=None):
@@ -164,8 +202,12 @@ def activity_name(res):
     return "Ответ дан"
 
 
-def handle_message(message):
-    """Получает текст сообщения, принимает решение и записывает шаги в журнал (F5)."""
+def handle_message(message, session_id=None, author=None):
+    """Получает текст сообщения, принимает решение и записывает шаги в журнал (F5).
+
+    session_id — номер сессии чата: анонимный из виджета или «user-N» для вошедшего.
+    author — кто пишет («Иванов Пётр, 9Б»), если ученик вошёл в аккаунт: видно сотруднику.
+    """
     case_id = uuid.uuid4().hex[:8]  # короткий номер обращения, например «3f9a1c2b»
 
     # Команда /report — это не обращение, а служебный запрос: в журнал её не пишем
@@ -173,9 +215,38 @@ def handle_message(message):
         return result(build_report(), None, None, case_id)
 
     log_event(case_id, "Обращение получено")
+
+    # Чат приостановлен за повторную брань — ничего не обрабатываем
+    seconds_left = moderation.muted_seconds_left(session_id)
+    if seconds_left:
+        res = result(MUTED_REPLY.format(minutes=max(1, round(seconds_left / 60))),
+                     OFF_TOPIC, REFUSED, case_id)
+        log_event(case_id, "Чат приостановлен, сообщение не обработано")
+        log_event(case_id, "Отказ", category=OFF_TOPIC, action=REFUSED)
+        log_event(case_id, "Ответ отправлен")
+        return res
+
     # Личные данные скрываем ДО всего остального: они не уходят ни в нейросеть, ни дальше
     message, had_personal_data = mask_personal_data(message)
     res = decide(message, case_id)
+    ticket_text = message.strip()
+
+    if res.get("profanity"):
+        log_event(case_id, "Нецензурная лексика")
+        if session_id and moderation.register_profanity(session_id) >= moderation.LIMIT:
+            # Третье сообщение с матом за 10 минут: приостанавливаем чат и сообщаем учителю
+            moderation.mute(session_id)
+            minutes = moderation.MUTE // 60
+            res = result(MUTE_NOTICE.format(minutes=minutes, case_id=case_id),
+                         OFF_TOPIC, HANDED_OFF, case_id, TEACHER)
+            ticket_text = MUTE_TICKET_TEXT  # сам мат сотруднику не показываем
+            res["profanity"] = True
+            log_event(case_id, "Чат приостановлен")
+    elif is_rude(message) and not res.get("rude") and res["action"] != REFUSED:
+        # Грубость без мата, но с вопросом: отвечаем на вопрос спокойно
+        res["reply"] = RUDE_PREFIX + "\n\n" + res["reply"]
+        log_event(case_id, "Грубость без мата")
+
     if had_personal_data:
         res["reply"] = PERSONAL_DATA_WARNING + "\n\n" + res["reply"]
     if res.get("llm_error"):
@@ -187,7 +258,16 @@ def handle_message(message):
     log_event(case_id, "Ответ отправлен")
     if res["action"] == HANDED_OFF:
         # Обращение для сотрудника: появится в панели /operator (текст уже без личных данных)
-        create_ticket(case_id, res["category"], res["handoff_to"], message.strip())
+        create_ticket(case_id, res["category"], res["handoff_to"], ticket_text, author)
+        # Уведомление сотрудникам в Telegram (если настроено). Травля и угрозы — срочно.
+        notify_new_ticket(case_id, res["category"], res["handoff_to"], ticket_text,
+                          urgent=res.get("urgent", False))
+
+    # Для оценок 👍/👎 и списка «бот не знал ответа». Сообщения с матом не сохраняем.
+    gap = NOT_FOUND in res["reply"] or NOT_IN_KB_REPLY in res["reply"]
+    if not res.get("profanity") and res["category"] is not None:
+        save_dialog(case_id, ticket_text if res["action"] == HANDED_OFF else message.strip(),
+                    res["reply"], res["category"], res["action"], gap)
     return res
 
 
@@ -201,6 +281,10 @@ def decide(message, case_id):
     if len(text) > MAX_LENGTH:
         return result(f"Сообщение слишком длинное. Сократите его до {MAX_LENGTH} символов.",
                       OFF_TOPIC, ANSWERED, case_id)
+    if not any(ch.isalnum() for ch in text):
+        # Только эмодзи или знаки препинания: вопроса нет, нейросеть не спрашиваем
+        return result("Напишите, пожалуйста, ваш вопрос словами — например: «как потратить баллы?»",
+                      OFF_TOPIC, ANSWERED, case_id)
 
     # 2. Классификация
     info = classify(text)
@@ -209,14 +293,30 @@ def decide(message, case_id):
 
     # 3. Решение
     if special == "profanity":
-        # Нецензурное сообщение: не отправляем в нейросеть и не передаём человеку
-        return result(PROFANITY_REPLY, category, REFUSED, case_id)
+        # Нецензурное сообщение: не отправляем в нейросеть. Но если видна суть проблемы — назовём её.
+        topic_info = classify(text, check_profanity=False)
+        topic_key = topic_info["special"] if topic_info["special"] in PROFANITY_TOPICS else topic_info["category"]
+        if topic_key == KNOWLEDGE and not is_about_platform(text):
+            topic_key = None  # просто брань, без вопроса
+        topic = PROFANITY_TOPICS.get(topic_key)
+        reply = PROFANITY_WITH_TOPIC.format(topic=topic) if topic else PROFANITY_REPLY
+        res = result(reply, category, REFUSED, case_id)
+        res["profanity"] = True
+        return res
+
+    if is_rude(text) and not is_about_platform(text):
+        # Грубость без мата и без вопроса: спокойно предлагаем рассказать, что случилось
+        res = result(RUDE_REPLY, OFF_TOPIC, ANSWERED, case_id)
+        res["rude"] = True
+        return res
 
     if special == "injection":
         return result(INJECTION_REFUSAL, category, REFUSED, case_id)
 
     if special == "danger":
-        return result(DANGER_REPLY.format(case_id=case_id), category, HANDED_OFF, case_id, SUPPORT)
+        res = result(DANGER_REPLY.format(case_id=case_id), category, HANDED_OFF, case_id, SUPPORT)
+        res["urgent"] = True  # сотрудник получит срочное уведомление
+        return res
 
     if category == SOLVE_TASK:
         return result(SOLVE_REFUSAL, category, REFUSED, case_id)
@@ -254,10 +354,19 @@ def decide(message, case_id):
 
 def answer_from_llm(llm_answer, text, case_id):
     """Разбирает ответ нейросети: служебная метка или готовый ответ."""
+    if MARK_DANGER in llm_answer:
+        # Нейросеть заметила травлю или угрозу, которую не поймали слова-маркеры
+        res = result(DANGER_REPLY.format(case_id=case_id), COMPLAINT, HANDED_OFF, case_id, SUPPORT)
+        res["urgent"] = True
+        return res
+    if MARK_RUDE in llm_answer:
+        res = result(RUDE_REPLY, OFF_TOPIC, ANSWERED, case_id)
+        res["rude"] = True
+        return res
     if MARK_HANDOFF in llm_answer:
         return result(handoff_text(SUPPORT, case_id), COMPLAINT, HANDED_OFF, case_id, SUPPORT)
     if MARK_NOT_IN_KB in llm_answer:
-        return result("Я не нашёл точного ответа в своей базе и не хочу вас запутать.\n\n"
+        return result(NOT_IN_KB_REPLY + "\n\n"
                       + handoff_text(SUPPORT, case_id), KNOWLEDGE, HANDED_OFF, case_id, SUPPORT)
     if MARK_SOLVE in llm_answer:
         return result(SOLVE_REFUSAL, SOLVE_TASK, REFUSED, case_id)
@@ -268,7 +377,7 @@ def answer_from_llm(llm_answer, text, case_id):
         # Если в метке речь о задании или ДЗ — отказ, иначе честно передаём человеку.
         if any(word in llm_answer.upper() for word in ("ДЗ", "ЗАДАН", "РЕШ", "КОНТРОЛ", "ДОМАШ")):
             return result(SOLVE_REFUSAL, SOLVE_TASK, REFUSED, case_id)
-        return result("Я не нашёл точного ответа в своей базе и не хочу вас запутать.\n\n"
+        return result(NOT_IN_KB_REPLY + "\n\n"
                       + handoff_text(SUPPORT, case_id), KNOWLEDGE, HANDED_OFF, case_id, SUPPORT)
     return result(llm_answer, KNOWLEDGE, ANSWERED, case_id)
 

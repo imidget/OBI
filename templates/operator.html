@@ -11,7 +11,10 @@
 
   <div class="row">
     <h1 style="margin:0">Обращения, переданные человеку</h1>
-    <form method="post" action="/operator/logout"><button class="btn alt" type="submit">Выйти</button></form>
+    <div style="display:flex;gap:8px">
+    <a class="btn alt" href="/operator/quality">Качество бота</a>
+    <form method="post" action="/operator/logout"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="btn alt" type="submit">Выйти</button></form>
+    </div>
   </div>
 
   <!-- Сводка по статусам -->
@@ -24,18 +27,19 @@
   <div class="card" style="overflow-x:auto">
     {% if tickets %}
     <table>
-      <tr><th>Номер</th><th>Время</th><th>Кому</th><th>Категория</th><th>Текст обращения</th><th>Статус</th><th></th></tr>
+      <tr><th>Номер</th><th>Время</th><th>Кому</th><th>Категория</th><th>Кто написал</th><th>Текст обращения</th><th>Статус</th><th></th></tr>
       {% for t in tickets %}
       <tr>
         <td>{{ t.case_id }}</td>
         <td style="white-space:nowrap">{{ t.created.replace("T", " ") }}</td>
         <td>{{ t.handoff_to }}</td>
         <td>{{ t.category }}</td>
+        <td>{{ t.author or "аноним" }}</td>
         <td>{{ t.text }}</td>  <!-- Jinja экранирует текст: HTML-код из сообщения не выполнится -->
         <td><span class="tag">{{ t.status }}</span></td>
         <td>
           {% if t.status != CLOSED %}
-          <form method="post" action="/operator/status" style="display:flex;gap:6px;white-space:nowrap">
+          <form method="post" action="/operator/status" style="display:flex;gap:6px;white-space:nowrap"><input type="hidden" name="csrf" value="{{ csrf_token() }}">
             <input type="hidden" name="case_id" value="{{ t.case_id }}">
             {% if t.status != IN_PROGRESS %}
             <button class="btn alt" name="status" value="{{ IN_PROGRESS }}">В работу</button>
@@ -47,11 +51,11 @@
       </tr>
       <!-- Вторая строка обращения: поле для ответа ученику или уже отправленный ответ -->
       <tr>
-        <td colspan="7">
+        <td colspan="8">
           {% if t.reply %}
           <p style="margin:0"><b>Ответ отправлен ученику:</b> {{ t.reply }}</p>
           {% elif t.status != CLOSED %}
-          <form method="post" action="/operator/reply" style="display:flex;gap:8px;align-items:flex-start">
+          <form method="post" action="/operator/reply" style="display:flex;gap:8px;align-items:flex-start"><input type="hidden" name="csrf" value="{{ csrf_token() }}">
             <input type="hidden" name="case_id" value="{{ t.case_id }}">
             <textarea class="fld" name="reply" rows="2" placeholder="Ответ ученику — он появится у него в чате" aria-label="Ответ ученику" required style="margin:0"></textarea>
             <button class="btn" type="submit" style="white-space:nowrap">Отправить ответ</button>

@@ -10,7 +10,7 @@
 <div class="card" style="width:100%;max-width:380px">
   <h1>Вектор успеха</h1>
   <p style="color:var(--mute)">Панель сотрудника поддержки</p>
-  <form method="post" action="/operator/login">
+  <form method="post" action="/operator/login"><input type="hidden" name="csrf" value="{{ csrf_token() }}">
     <input class="fld" type="password" name="password" placeholder="Пароль" aria-label="Пароль" required autofocus>
     {% if error %}<p style="color:var(--bad);margin:6px 0">{{ error }}</p>{% endif %}
     <button class="btn" type="submit" style="width:100%;margin-top:6px">Войти</button>

@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Качество бота — Вектор успеха</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body style="display:block">
+<main style="max-width:1100px;margin:0 auto">
+
+  <div class="row">
+    <h1 style="margin:0">Качество ответов бота</h1>
+    <a class="btn alt" href="/operator">← К обращениям</a>
+  </div>
+
+  <p style="color:var(--mute)">
+    За последние {{ q.days }} дней ·
+    {% if q.days == 30 %}<a href="/operator/quality?days=7">показать за 7 дней</a>
+    {% else %}<a href="/operator/quality?days=30">показать за 30 дней</a>{% endif %}
+  </p>
+
+  <div class="grid" style="margin:18px 0">
+    <div class="card"><h3>{{ q.total }}</h3><p>ответов бота</p></div>
+    <div class="card"><h3>{% if q.useful_share is not none %}{{ q.useful_share }}%{% else %}—{% endif %}</h3>
+      <p>оценок «полезно» (👍 {{ q.up }} · 👎 {{ q.down }})</p></div>
+    <div class="card"><h3>{{ q.rated_share }}%</h3><p>ответов оценили</p></div>
+    <div class="card"><h3>{{ q.gaps_count }}</h3><p>раз бот не знал ответа</p></div>
+  </div>
+
+  <div class="card" style="overflow-x:auto;margin-bottom:18px">
+    <h2 style="margin-top:0">Чего нет в базе знаний</h2>
+    <p style="color:var(--mute);margin-top:0">Частые вопросы — первые кандидаты на новые записи в knowledge_base.md.</p>
+    {% if q.gaps %}
+    <table>
+      <tr><th>Вопрос</th><th>Сколько раз</th><th>Последний раз</th></tr>
+      {% for g in q.gaps %}
+      <tr><td>{{ g.question }}</td><td>{{ g.times }}</td><td style="white-space:nowrap">{{ g.last.replace("T", " ") }}</td></tr>
+      {% endfor %}
+    </table>
+    {% else %}<p>Таких вопросов пока нет.</p>{% endif %}
+  </div>
+
+  <div class="card" style="overflow-x:auto">
+    <h2 style="margin-top:0">Ответы с оценкой 👎</h2>
+    {% if q.disliked %}
+    <table>
+      <tr><th>Время</th><th>Вопрос</th><th>Ответ бота</th></tr>
+      {% for d in q.disliked %}
+      <tr><td style="white-space:nowrap">{{ d.created.replace("T", " ") }}</td><td>{{ d.question }}</td>
+          <td style="white-space:pre-line">{{ d.reply }}</td></tr>
+      {% endfor %}
+    </table>
+    {% else %}<p>Пока никто не поставил 👎.</p>{% endif %}
+  </div>
+
+  <p style="color:var(--mute);font-size:13px">Вопросы и ответы хранятся {{ q.keep_days }} дней, личные данные в них уже скрыты.</p>
+</main>
+</body>
+</html>
