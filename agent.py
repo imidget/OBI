@@ -420,6 +420,13 @@ def answer_from_llm(llm_answer, text, case_id, entry=None):
         res["urgent"] = True
         return res
     if MARK_RUDE in llm_answer:
+        if is_about_platform(text):
+            # Грубо, но с вопросом о платформе («тупая платформа, как потратить баллы?»):
+            # нейросеть зря поставила метку — отвечаем на сам вопрос по базе знаний
+            if entry and is_plain_entry(entry):
+                return result(entry["answer"], KNOWLEDGE, ANSWERED, case_id)
+            return result(NOT_IN_KB_REPLY + "\n\n" + handoff_text(SUPPORT, case_id),
+                          KNOWLEDGE, HANDED_OFF, case_id, SUPPORT)
         res = result(RUDE_REPLY, OFF_TOPIC, ANSWERED, case_id)
         res["rude"] = True
         return res

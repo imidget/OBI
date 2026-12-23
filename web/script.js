@@ -1,8 +1,8 @@
 const pages=[["home","Главная"],["lesson","Урок"],["rating","Рейтинг"],["review","Работа над ошибками"],["theory","Теория"],["practice","Практика"],["courses","Дополнительные курсы"],["homework","Домашнее задание"],["chat","Чат с преподавателем"],["motivation","Мотивация"],["gifts","Подарочки"],["favs","Избранное"],["sep"],["settings","Настройки"],["profile","Профиль"]];
 const nav=document.getElementById('nav');
 function buildNav(role){const p=pages.filter(x=>!(role=='teacher'&&(x[0]=='motivation'||x[0]=='favs'))).map(x=>x[0]=='chat'&&role=='teacher'?['chat','Чат с учениками']:x);if(role=='teacher')p.splice(1,0,["students","Ученики"]);
-nav.innerHTML='<div class="logo">Вектор успеха</div>'+p.map(x=>x[0]=="sep"?'<div class="sep"></div>':`<button data-go="${x[0]}">${x[1]}</button>`).join('')+'<div class="sep"></div><button data-act="out">Выйти</button>'}
-function go(id){document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id==id));nav.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.go==id));scrollTo(0,0);if(cur&&cur.r=='teacher'){if(id=='rating'){rsel.value=curCls;renderRating()}if(id=='homework'){hwsel.value=curCls}}if(id=='homework')renderHW();if(id=='students')renderStudents();if(id=='chat')openChat();if(id=='home'&&cur&&cur.r=='teacher')renderTeacherHome().then(updateUnread);if(id=='gifts')renderGifts();if(id=='review')renderReview();if(id=='motivation')renderMotivation();if(id=='favs')renderFavs();if(id=='profile'&&cur&&cur.r=='student')renderProfileExtras()}
+nav.innerHTML='<div class="navtop"><div class="logo">Вектор успеха</div><button class="navclose" data-act="navclose" aria-label="Свернуть меню" title="Свернуть меню">✕</button></div>'+p.map(x=>x[0]=="sep"?'<div class="sep"></div>':`<button data-go="${x[0]}">${x[1]}</button>`).join('')+'<div class="sep"></div><button data-act="out">Выйти</button>'}
+function go(id){setNav(false);document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id==id));nav.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.go==id));scrollTo(0,0);if(cur&&cur.r=='teacher'){if(id=='rating'){rsel.value=curCls;renderRating()}if(id=='homework'){hwsel.value=curCls}}if(id=='homework')renderHW();if(id=='students')renderStudents();if(id=='chat')openChat();if(id=='home'&&cur&&cur.r=='teacher')renderTeacherHome().then(updateUnread);if(id=='gifts')renderGifts();if(id=='review')renderReview();if(id=='motivation')renderMotivation();if(id=='favs')renderFavs();if(id=='profile'&&cur&&cur.r=='student')renderProfileExtras()}
 document.addEventListener('click',e=>{const t=e.target.closest('[data-go]');if(t)go(t.dataset.go)});
 const Q=[["Сколько будет 50% от 80?",["20","40","60"],1],["Как записать 0,3 в процентах?",["3%","30%","0,3%"],1],["Чему равна 1/4 от 100?",["25","40","75"],0]];
 let qi=0,sc=0;
@@ -121,6 +121,7 @@ async function enter(user) {
   }
   go('home');
   updateUnread();
+  setNav(true); // после входа меню открыто, чтобы было видно, куда идти
 }
 
 // Список учеников для учителя: загружаем при каждом открытии раздела, чтобы видеть новых
@@ -140,7 +141,7 @@ async function renderStudents() {
   const table = !studCls
     ? '<p>Добавьте классы, которые вы ведёте: тогда здесь появятся их ученики.</p>'
     : list.length
-      ? '<table><tr><th>Фамилия</th><th>Имя</th><th></th></tr>' + list.map(x => `<tr><td>${esc(x.surname)}</td><td>${esc(x.name)}</td><td style="text-align:right;white-space:nowrap"><button class="btn alt" data-points="${x.id}" data-who="${esc(x.surname + ' ' + x.name + ', ' + x.cls)}" style="margin-right:6px">Баллы</button><button class="btn alt" data-write="${x.id}" data-who="${esc(x.surname + ' ' + x.name + ', ' + x.cls)}" style="margin-right:6px">Написать</button><button class="btn alt" data-reset="${x.id}" data-who="${esc(x.surname + ' ' + x.name + ', ' + x.cls)}">Сбросить пароль</button></td></tr>`).join('') + '</table>'
+      ? '<table><tr><th>Фамилия</th><th>Имя</th><th></th></tr>' + list.map(x => `<tr><td>${esc(x.surname)}</td><td>${esc(x.name)}</td><td><div style="display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end"><button class="btn alt" data-points="${x.id}" data-who="${esc(x.surname + ' ' + x.name + ', ' + x.cls)}" >Баллы</button><button class="btn alt" data-write="${x.id}" data-who="${esc(x.surname + ' ' + x.name + ', ' + x.cls)}" >Написать</button><button class="btn alt" data-reset="${x.id}" data-who="${esc(x.surname + ' ' + x.name + ', ' + x.cls)}">Сбросить пароль</button></div></td></tr>`).join('') + '</table>'
       : `<p>В классе ${esc(studCls)} пока нет зарегистрированных учеников. Они появятся здесь, когда зарегистрируются и укажут этот класс.</p>`;
   slist.className = '';   // раньше это была одна карточка-список
   slist.innerHTML = `<p style="color:var(--mute);margin-top:0">Ваши классы. Нажмите на класс, чтобы увидеть его учеников.</p><div class="grid">${tiles}${addCard}</div>`
@@ -394,6 +395,7 @@ function showMustChange(user) {
 
 function logoutView() {
   cur = null;
+  setNav(false);
   chatStudent = null; chatLastId = 0; msgs.innerHTML = ''; myClasses = []; curCls = ''; studCls = ''; giftCls = '';
   giftsSection.innerHTML = ''; pcard.innerHTML = ''; reviewSection.innerHTML = ''; favsSection.innerHTML = ''; motivationSection.innerHTML = '';
   favSet = new Set(); reviewCls = ''; // данные прошлого пользователя не остаются на странице // чужая переписка не остаётся на экране
@@ -776,6 +778,37 @@ document.addEventListener('click', e => {
   if (!b) return;
   b.parentElement.querySelector('.paymsg').textContent = 'Здесь откроется страница оплаты картой. В макете оплата не подключена.';
 });
+
+// ---------- Меню слева ----------
+// Кнопка ☰ в левом верхнем углу открывает меню на половину экрана; при переходе на вкладку
+// меню само сворачивается. Закрыть: ✕, Esc или нажатие по странице.
+nav.setAttribute('aria-label', 'Разделы платформы');
+const menuBtn = document.createElement('button');
+menuBtn.id = 'menubtn';
+menuBtn.type = 'button';
+menuBtn.setAttribute('aria-label', 'Открыть меню');
+menuBtn.setAttribute('aria-controls', 'nav');
+menuBtn.setAttribute('aria-expanded', 'false');
+menuBtn.innerHTML = '<span></span>';
+const navShade = document.createElement('div');
+navShade.id = 'navshade';
+document.body.append(menuBtn, navShade);
+
+function setNav(open) {
+  const was = document.body.classList.contains('nav-open');
+  document.body.classList.toggle('nav-open', open);
+  menuBtn.setAttribute('aria-expanded', String(open));
+  if (open && !was) {
+    const first = nav.querySelector('button.on') || nav.querySelector('[data-go]');
+    if (first) setTimeout(() => first.focus(), 50); // клавиатурой можно сразу выбирать раздел
+  } else if (!open && was && nav.contains(document.activeElement)) {
+    menuBtn.focus();
+  }
+}
+menuBtn.addEventListener('click', () => setNav(true));
+navShade.addEventListener('click', () => setNav(false));
+nav.addEventListener('click', e => { if (e.target.closest('[data-act=navclose]')) setNav(false) });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && document.body.classList.contains('nav-open')) setNav(false) });
 
 // ---------- Запуск: если пользователь уже вошёл, сразу открываем платформу ----------
 drawForm();

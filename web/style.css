@@ -50,3 +50,56 @@ body.auth #auth{display:grid}
 table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:10px 6px;border-bottom:1px solid var(--line)}
 @media(max-width:760px){body{flex-direction:column}nav{width:100%;height:auto;position:static;display:flex;overflow-x:auto;padding:8px;border-right:0;border-bottom:1px solid var(--line)}nav .logo,nav .sep{display:none}nav button{white-space:nowrap;width:auto}}
 @media (prefers-reduced-motion:no-preference){section.on{animation:f .3s}@keyframes f{from{opacity:0}to{opacity:1}}}
+
+/* ---------- Доработки 22.12 ---------- */
+/* Поле ввода в строке с кнопкой может сжиматься — иначе на телефоне кнопка уезжает за экран */
+input[type=text],.fld{min-width:0}
+/* Тёмная тема: акцентный цвет светлый, поэтому текст на кнопках и выделенных пунктах — тёмный, а не белый */
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]) .btn:not(.alt),
+  :root:not([data-theme="light"]) nav button.on,
+  :root:not([data-theme="light"]) #chat-toggle,
+  :root:not([data-theme="light"]) #chat-header,
+  :root:not([data-theme="light"]) #chat-send{color:#1f2623}
+}
+:root[data-theme="dark"] .btn:not(.alt),
+:root[data-theme="dark"] nav button.on,
+:root[data-theme="dark"] #chat-toggle,
+:root[data-theme="dark"] #chat-header,
+:root[data-theme="dark"] #chat-send{color:#1f2623}
+/* Неактивная кнопка выглядит неактивной */
+.btn:disabled{opacity:.55;cursor:default}
+
+/* ---------- Меню слева: выезжает по кнопке ☰ и сворачивается при переходе ---------- */
+body:not(.auth){display:block}
+main{margin:0 auto}
+nav{position:fixed;top:0;left:0;right:auto;z-index:25;height:100vh;height:100dvh;
+  width:min(max(50vw,260px),calc(100vw - 56px));overflow-y:auto;display:block;
+  border-left:0;border-right:1px solid var(--line);box-shadow:8px 0 28px rgba(0,0,0,.18);
+  padding:20px 16px;transform:translateX(-105%);visibility:hidden;transition:transform .25s ease,visibility .25s}
+body.nav-open nav{transform:none;visibility:visible}
+nav .navtop{display:flex;align-items:center;justify-content:space-between;gap:8px}
+nav .navclose{width:40px;height:40px;flex:none;justify-content:center;padding:0;border-radius:50%;font-size:20px}
+/* Круглая кнопка ☰ в левом верхнем углу */
+#menubtn{position:fixed;top:14px;left:16px;z-index:24;width:48px;height:48px;border-radius:50%;border:0;
+  background:var(--sage-d);color:#fff;cursor:pointer;display:grid;place-items:center;box-shadow:0 4px 14px rgba(0,0,0,.2)}
+#menubtn span,#menubtn span::before,#menubtn span::after{display:block;width:20px;height:2px;border-radius:2px;background:currentColor;position:relative;content:""}
+#menubtn span::before{position:absolute;top:-6px}
+#menubtn span::after{position:absolute;top:6px}
+#menubtn:focus-visible,nav .navclose:focus-visible{outline:2px solid var(--sage-d);outline-offset:3px}
+body.auth #menubtn,body.nav-open #menubtn{display:none}
+/* Полупрозрачный слой над страницей: страницу видно, нажатие по нему закрывает меню */
+#navshade{position:fixed;inset:0;z-index:24;background:rgba(0,0,0,.18);display:none}
+body.nav-open #navshade{display:block}
+/* Заголовок страницы не прячется под кнопкой ☰ (только на страницах платформы, где есть меню) */
+nav ~ main{padding-top:32px;padding-left:max(clamp(16px,4vw,48px),76px)}
+@media(max-width:760px){
+  nav{position:fixed;display:block;width:min(max(50vw,260px),calc(100vw - 56px));height:100dvh;overflow-y:auto;
+    padding:16px 12px;border-bottom:0}
+  nav .logo,nav .sep{display:block}
+  nav .navtop .logo{padding:4px 8px 12px}
+  nav button{white-space:normal;width:100%}
+}
+@media (prefers-reduced-motion:reduce){nav{transition:none}}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) #menubtn{color:#1f2623}}
+:root[data-theme="dark"] #menubtn{color:#1f2623}

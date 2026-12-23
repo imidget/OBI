@@ -43,12 +43,14 @@ PRODUCTION=1
 BEHIND_PROXY=1
 FLASK_SECRET_KEY=...        # получить командой: python -c "import secrets; print(secrets.token_hex(32))"
 OPERATOR_PASSWORD=...       # не короче 12 символов, не тот, что на ноутбуке
+ADMIN_PASSWORD=...          # не короче 16 символов — пароль админки /admin
+TEACHER_INVITE_CODE=...     # код для регистрации учителей (потом можно менять в /admin)
 GIGACHAT_AUTH_KEY=...
 ```
 
 Без `FLASK_SECRET_KEY` или с коротким паролем сервер в режиме `PRODUCTION=1` не запустится. Так и задумано.
 
-Проверка: `python test_server.py` → все PASS. Потом `exit`, чтобы вернуться к своему пользователю.
+Проверка: `python test_all.py` → все наборы ✅ (кроме, возможно, `run_tests.py`, если GigaChat ещё не настроен). Потом `exit`, чтобы вернуться к своему пользователю.
 
 ## 4. Автозапуск (systemd)
 
@@ -106,7 +108,7 @@ sudo systemctl reload caddy
 
 ## 6. Резервные копии (каждую ночь)
 
-В `logs/` лежат журнал и база обращений, их терять нельзя.
+В `logs/` лежат база (аккаунты, ДЗ, баллы, переписка), журнал и фото профилей — их терять нельзя.
 
 ```bash
 sudo -iu vektor
@@ -117,7 +119,7 @@ crontab -e
 Добавить строку (копия каждую ночь в 3:17, хранятся 30 дней):
 
 ```
-17 3 * * * cd ~/app && sqlite3 logs/vektor.db ".backup '$HOME/backups/vektor-$(date +\%F).db'" && cp logs/journal.jsonl ~/backups/journal-$(date +\%F).jsonl && find ~/backups -mtime +30 -delete
+17 3 * * * cd ~/app && sqlite3 logs/vektor.db ".backup '$HOME/backups/vektor-$(date +\%F).db'" && cp logs/journal.jsonl ~/backups/journal-$(date +\%F).jsonl && tar czf ~/backups/photos-$(date +\%F).tgz -C logs photos 2>/dev/null; find ~/backups -mtime +30 -delete
 ```
 
 Копии на том же сервере не спасут, если сломается сам сервер. Раз в неделю скачивай их к себе или включи у хостинга автоматические снимки диска.
@@ -127,7 +129,7 @@ crontab -e
 ```bash
 sudo -iu vektor
 cd ~/app && git pull && source .venv/bin/activate && pip install -r requirements.txt
-python test_server.py && exit
+python test_all.py && exit
 sudo systemctl restart vektor
 ```
 

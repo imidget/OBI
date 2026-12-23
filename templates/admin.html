@@ -57,7 +57,7 @@
         <td>{{ t.name }}</td>
         <td>{{ t.classes|join(", ") or "—" }}</td>
         <td style="white-space:nowrap">{{ t.created }}</td>
-        <td style="white-space:nowrap;text-align:right">
+        <td style="text-align:right">
           <form method="post" action="/admin/reset" style="display:inline"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="user_id" value="{{ t.id }}"><button class="btn alt">Сбросить пароль</button></form>
           <details style="display:inline-block;vertical-align:top;margin-left:6px"><summary class="btn alt" style="list-style:none;display:inline-block">Удалить…</summary>
             <form method="post" action="/admin/delete" style="margin-top:8px"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="user_id" value="{{ t.id }}">
@@ -83,7 +83,7 @@
         {% for s in students %}
         <tr>
           <td>{{ s.surname }} {{ s.name }}</td><td>{{ s.cls }}</td><td>{{ s.pts }}</td><td style="white-space:nowrap">{{ s.created[:10] }}</td>
-          <td style="white-space:nowrap;text-align:right">
+          <td style="text-align:right">
             <form method="post" action="/admin/reset" style="display:inline"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="user_id" value="{{ s.id }}"><button class="btn alt">Сбросить пароль</button></form>
             <details style="display:inline-block;vertical-align:top;margin-left:6px"><summary class="btn alt" style="list-style:none;display:inline-block">Удалить…</summary>
               <form method="post" action="/admin/delete" style="margin-top:8px"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="user_id" value="{{ s.id }}">
