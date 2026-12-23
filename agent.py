@@ -209,13 +209,11 @@ def send_to_class_teachers(user, text, case_id):
     """Кладёт вопрос ученика в его «Чат с преподавателем». False — если у класса нет учителей."""
     import accounts
     import teacher_chat
-    if not accounts.class_teachers(user["cls"]):
-        return False
-    try:
-        teacher_chat.send(user, f"🤖 Вопрос передан ботом-помощником (обращение {case_id}):\n{text}")
+    try:  # копия — каждому учителю класса в его переписку с учеником
+        sent = teacher_chat.send_to_class_teachers(user, f"🤖 Вопрос передан ботом-помощником (обращение {case_id}):\n{text}")
     except accounts.AccountError:
         return False
-    return True
+    return sent > 0
 
 
 def handle_message(message, session_id=None, author=None, user=None):

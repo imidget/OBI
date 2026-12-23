@@ -189,31 +189,39 @@ with accounts.connect() as conn:
     t_id = conn.execute("SELECT id FROM users WHERE role='teacher' AND surname='Ли'").fetchone()["id"]
 check("учителю нельзя сбросить пароль через раздел учеников", teacher.post(f"/api/students/{t_id}/reset-password", json={}).status_code == 403)
 
-# 14. Чат с преподавателем
+# 14. Чат с преподавателем: отдельная переписка с каждым учителем
 ilya_id = student.get("/api/me").get_json()["user"]["id"]
+maria_id = teacher.get("/api/me").get_json()["user"]["id"]
+tl = student.get("/api/chat/teachers").get_json()["teachers"]
+check("ученик видит список своих учителей", [t["name"] for t in tl] == ["Мария Петровна"] and tl[0]["id"] == maria_id, tl)
 r = student.post("/api/messages", json={"text": "Не понимаю задачу про проценты"})
-check("ученик пишет учителю", r.get_json()["ok"], r.get_json())
-check("пустое сообщение не уходит", student.post("/api/messages", json={"text": "  "}).status_code == 400)
+check("без выбора учителя сообщение не уходит", r.status_code == 400, r.get_json())
+r = student.post("/api/messages", json={"teacher_id": maria_id, "text": "Не понимаю задачу про проценты"})
+check("ученик пишет выбранному учителю", r.get_json()["ok"], r.get_json())
+check("пустое сообщение не уходит", student.post("/api/messages", json={"teacher_id": maria_id, "text": "  "}).status_code == 400)
 check("у учителя 1 непрочитанное", teacher.get("/api/messages/unread").get_json()["unread"] == 1)
-th = teacher.get("/api/threads").get_json()["threads"]
-check("учитель видит переписку с непрочитанным", th[0]["student"] == "Петров Илья" and th[0]["unread"] == 1, th)
+cl = teacher.get("/api/chat/classes").get_json()["classes"]
+check("учитель: классы с непрочитанными", {"cls": "10А", "unread": 1} in cl, cl)
+st = teacher.get("/api/chat/students?cls=10А").get_json()["students"]
+check("учитель: ученики класса, сверху — с новым сообщением", st[0]["student"] == "Петров Илья" and st[0]["unread"] == 1 and len(st) == 2, st)
 m = teacher.get(f"/api/messages?student={ilya_id}").get_json()["messages"]
 check("учитель читает сообщение", m[-1]["text"] == "Не понимаю задачу про проценты" and not m[-1]["mine"], m)
 check("после чтения непрочитанных нет", teacher.get("/api/messages/unread").get_json()["unread"] == 0)
 teacher.post("/api/messages", json={"student_id": ilya_id, "text": "Разберём завтра на уроке"})
 check("у ученика 1 непрочитанный ответ", student.get("/api/messages/unread").get_json()["unread"] == 1)
-m = student.get("/api/messages").get_json()["messages"]
+check("и он виден у нужного учителя в списке", student.get("/api/chat/teachers").get_json()["teachers"][0]["unread"] == 1)
+m = student.get(f"/api/messages?teacher={maria_id}").get_json()["messages"]
 check("ученик видит ответ и имя-отчество учителя", m[-1]["from"] == "Мария Петровна" and not m[-1]["mine"], m[-1])
 last = m[-1]["id"]
-check("новых после последнего нет", student.get(f"/api/messages?after={last}").get_json()["messages"] == [])
+check("новых после последнего нет", student.get(f"/api/messages?teacher={maria_id}&after={last}").get_json()["messages"] == [])
 check("ученик не видит переписку другого ученика",
-      "Не понимаю" not in str(phone.get(f"/api/messages?student={ilya_id}").get_json()) and phone.get("/api/me").get_json()["user"] is not None)
-check("ученику список переписок недоступен", student.get("/api/threads").status_code == 403)
+      "Не понимаю" not in str(phone.get(f"/api/messages?teacher={maria_id}").get_json()) and phone.get("/api/me").get_json()["user"] is not None)
+check("ученику выбор класса недоступен", student.get("/api/chat/classes").status_code == 403)
 r = teacher.post("/api/messages", json={"student_id": t_id, "text": "Коллеге"})
 check("учитель не пишет учителю", r.status_code == 400, r.get_json())
-r = teacher.post("/api/messages", json={"student_id": t_id, "text": "Коллеге"})
-check("учитель не может писать «ученику», который учитель", r.status_code == 400, r.get_json())
-codes = [student.post("/api/messages", json={"text": f"спам {i}"}).status_code for i in range(21)]
+r = student.post("/api/messages", json={"teacher_id": t_id, "text": "Здравствуйте"})
+check("ученик не пишет учителю, который не ведёт его класс", r.status_code == 400, r.get_json())
+codes = [student.post("/api/messages", json={"teacher_id": maria_id, "text": f"спам {i}"}).status_code for i in range(21)]
 check("не больше 20 сообщений в минуту", 429 in codes, codes[-3:])
 
 # 15. Ученики распределяются по учителям их классов
@@ -224,7 +232,7 @@ check("чужой класс: ДЗ не видно", li.get("/api/homework?cls=1
 check("чужой класс: рейтинг не виден", li.get("/api/rating?cls=10А").status_code == 403)
 check("чужой класс: прогресс не виден", li.get("/api/progress?cls=10А").status_code == 403)
 check("чужие ученики не видны", li.get("/api/students").get_json()["students"] == [])
-check("чужие переписки не видны", li.get("/api/threads").get_json()["threads"] == [])
+check("чужие классы в чате не видны", li.get("/api/chat/classes").get_json()["classes"] == [] and li.get("/api/chat/students?cls=10А").status_code == 403)
 check("чужую переписку не открыть", li.get(f"/api/messages?student={ilya_id}").status_code == 403)
 check("чужому ученику не написать", li.post("/api/messages", json={"student_id": ilya_id, "text": "Привет"}).status_code == 400)
 check("чужому ученику не сбросить пароль", li.post(f"/api/students/{ilya_id}/reset-password", json={}).status_code == 403)
@@ -233,7 +241,14 @@ check("ученик видит только учителя своего клас
 li.post("/api/classes", json={"cls": "10А"})
 check("второй учитель добавил 10А и видит его учеников",
       [x["surname"] for x in li.get("/api/students").get_json()["students"]] == ["Петров", "Смирнова"])
-check("и переписку класса", li.get("/api/threads").get_json()["threads"][0]["student"] == "Петров Илья")
+check("но переписку Марии Петровны с учеником не видит",
+      li.get(f"/api/messages?student={ilya_id}").get_json()["messages"] == [] and bool(teacher.get(f"/api/messages?student={ilya_id}").get_json()["messages"]))
+li_id = li.get("/api/me").get_json()["user"]["id"]
+import ratelimit  # noqa: E402
+ratelimit.reset(f"msg:{ilya_id}")  # после проверки лимита в разделе 14
+student.post("/api/messages", json={"teacher_id": li_id, "text": "Анна, вопрос по истории"})
+check("ученик пишет второму учителю — отдельная переписка",
+      "истории" in str(li.get(f"/api/messages?student={ilya_id}").get_json()) and "истории" not in str(teacher.get(f"/api/messages?student={ilya_id}").get_json()))
 check("ученик видит обоих учителей", student.get("/api/my-teachers").get_json()["teachers"] == ["Анна", "Мария Петровна"])
 li.delete("/api/classes", json={"cls": "10А"})
 check("убрал класс — доступ пропал", li.get("/api/homework?cls=10А").status_code == 403 and li.get("/api/students").get_json()["students"] == [])
@@ -355,5 +370,15 @@ check("избранное: задача практики и задание ДЗ"
 check("в избранное нельзя чужое ДЗ", student.post("/api/favorites", json={"kind": "hw", "hw_id": hw_11b, "idx": 0, "on": True}).status_code == 400)
 student.post("/api/favorites", json={"kind": "practice", "idx": 5, "on": False})
 check("убрал из избранного", len(student.get("/api/favorites").get_json()["items"]) == 1)
+
+# 19. Главная-сводка
+d = student.get("/api/dashboard").get_json()
+check("сводка ученика: баллы, место, события", bool(d["ok"] and d["pts"] == student.get("/api/me").get_json()["user"]["pts"] and d["place"] and d["events"]), {k: d.get(k) for k in ("pts", "place")})
+check("события по времени, новые сверху", [e["at"] for e in d["events"]] == sorted([e["at"] for e in d["events"]], reverse=True), d["events"][:3])
+d = teacher.get("/api/dashboard").get_json()
+check("сводка учителя: только его классы", {c["cls"] for c in d["classes"]} == set(teacher.get("/api/classes").get_json()["classes"]), d["classes"])
+check("сводка учителя: число учеников в классах", any(c["students"] for c in d["classes"]), d["classes"])
+check("сводка учителя не отмечает сообщения прочитанными", teacher.get("/api/messages/unread").get_json()["unread"] == d["unread"])
+check("сводка без входа закрыта", new_client("10.1.0.99").get("/api/dashboard").status_code == 401)
 
 print(f"\nИтого: {passed} PASS, {failed} FAIL")

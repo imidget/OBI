@@ -240,15 +240,37 @@ def points_for(due, now=None):
     return 0
 
 
+LINK_PATTERN = re.compile(r"^https://[^\s<>\"']{4,500}$")
+
+
 def _clean_tasks(tasks):
+    """Задания ДЗ. type "number" — ответ проверяется автоматически, "text" — развёрнутый, проверяет учитель."""
     clean = []
     for t in tasks or []:
         if not isinstance(t, dict):
             continue
         q, a = str(t.get("q", "")).strip(), str(t.get("a", "")).strip()
-        if q and a:
-            clean.append({"q": q[:2000], "a": a[:100], "s": str(t.get("s", "")).strip()[:2000]})
+        kind = "text" if t.get("type") == "text" else "number"
+        if q and (a or kind == "text"):
+            clean.append({"q": q[:2000], "a": a[:100] if kind == "number" else "", "s": str(t.get("s", "")).strip()[:2000],
+                          "type": kind})
     return clean[:50]
+
+
+def _clean_link(link):
+    link = (link or "").strip()
+    if link and not LINK_PATTERN.match(link):
+        raise AccountError("Ссылка на материал должна начинаться с https://")
+    return link or None
+
+
+def _check_due(due):
+    if due:
+        try:
+            datetime.strptime(due, "%Y-%m-%d")
+        except ValueError:
+            raise AccountError("Неверная дата срока сдачи.")
+    return due
 
 
 def add_homework(teacher_id, data):
@@ -257,21 +279,39 @@ def add_homework(teacher_id, data):
     text = (data.get("text") or "").strip()[:5000]
     due = (data.get("due") or "").strip()
     tasks = _clean_tasks(data.get("tasks"))
+    link = _clean_link(data.get("link"))
     if not title:
         raise AccountError("Введите название задания.")
     if not tasks and not text:
         raise AccountError("Отметьте задания из банка или напишите описание.")
-    if due:
-        try:
-            datetime.strptime(due, "%Y-%m-%d")
-        except ValueError:
-            raise AccountError("Неверная дата срока сдачи.")
+    _check_due(due)
+    student_id = data.get("student_id") or None
+    if student_id:  # ДЗ отдельному ученику — он должен быть из этого класса
+        student = get_user(int(student_id))
+        if student is None or student["role"] != STUDENT or student["cls"] != cls:
+            raise AccountError("Ученик не из этого класса.")
+        student_id = student["id"]
     with connect() as conn:
         conn.execute(
-            "INSERT INTO homework (cls, title, text, due, tasks, created_by, created) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO homework (cls, title, text, due, tasks, created_by, created, link, student_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (cls, title, text, due, json.dumps(tasks, ensure_ascii=False), teacher_id,
-             datetime.now().isoformat(timespec="seconds")),
+             datetime.now().isoformat(timespec="seconds"), link, student_id),
         )
+
+
+def update_homework(hw_id, data):
+    """Учитель исправляет выданное ДЗ: название, описание, срок, ссылку. Сами задания не меняются,
+    чтобы не испортить уже проверенные ответы."""
+    title = (data.get("title") or "").strip()[:200]
+    if not title:
+        raise AccountError("Введите название задания.")
+    text = (data.get("text") or "").strip()[:5000]
+    due = _check_due((data.get("due") or "").strip())
+    link = _clean_link(data.get("link"))
+    with connect() as conn:
+        conn.execute("UPDATE homework SET title = ?, text = ?, due = ?, link = ? WHERE id = ?",
+                     (title, text, due, link, hw_id))
 
 
 def delete_homework(hw_id):
@@ -279,6 +319,7 @@ def delete_homework(hw_id):
         conn.execute("DELETE FROM homework WHERE id = ?", (hw_id,))
         conn.execute("DELETE FROM solved WHERE hw_id = ?", (hw_id,))
         conn.execute("DELETE FROM extensions WHERE hw_id = ?", (hw_id,))
+        conn.execute("DELETE FROM submissions WHERE hw_id = ?", (hw_id,))
 
 
 def personal_due(conn, hw_row, user_id):
@@ -292,20 +333,37 @@ def list_homework(cls, with_answers, user_id=None):
     """Задания класса. Ученику — без ответов и решений, зато с отметкой, что решено, и личным сроком."""
     cls = normalize_class(cls)
     with connect() as conn:
-        rows = conn.execute("SELECT * FROM homework WHERE cls = ? ORDER BY id DESC", (cls,)).fetchall()
-        solved, dues = set(), {}
+        if user_id:  # ученик видит ДЗ всему классу и выданные лично ему
+            rows = conn.execute("SELECT * FROM homework WHERE cls = ? AND (student_id IS NULL OR student_id = ?) "
+                                "ORDER BY id DESC", (cls, user_id)).fetchall()
+        else:
+            rows = conn.execute("SELECT h.*, u.surname AS s_surname, u.name AS s_name FROM homework h "
+                                "LEFT JOIN users u ON u.id = h.student_id WHERE h.cls = ? ORDER BY h.id DESC", (cls,)).fetchall()
+        solved, dues, subs = set(), {}, {}
         if user_id:
             solved = {(r["hw_id"], r["idx"]) for r in conn.execute(
                 "SELECT hw_id, idx FROM solved WHERE user_id = ?", (user_id,))}
             dues = {r["id"]: personal_due(conn, r, user_id) for r in rows}
+            subs = {(r["hw_id"], r["idx"]): dict(r) for r in conn.execute(
+                "SELECT hw_id, idx, answer, status, comment FROM submissions WHERE user_id = ?", (user_id,))}
     result = []
     for r in rows:
         tasks = json.loads(r["tasks"])
         if not with_answers:
-            tasks = [{"q": t["q"], "solved": (r["id"], i) in solved} for i, t in enumerate(tasks)]
-        item = {"id": r["id"], "title": r["title"], "text": r["text"], "due": r["due"], "tasks": tasks}
+            view = []
+            for i, t in enumerate(tasks):
+                item = {"q": t["q"], "type": t.get("type", "number"), "solved": (r["id"], i) in solved}
+                sub = subs.get((r["id"], i))
+                if sub:  # развёрнутый ответ: что отправил и что сказал учитель
+                    item.update(answer=sub["answer"], status=sub["status"], comment=sub["comment"])
+                view.append(item)
+            tasks = view
+        item = {"id": r["id"], "title": r["title"], "text": r["text"], "due": r["due"], "tasks": tasks,
+                "link": r["link"], "personal": r["student_id"] is not None}
         if user_id:
             item["due"], item["extended"] = dues[r["id"]]
+        elif r["student_id"]:
+            item["for_student"] = {"id": r["student_id"], "name": f"{r['s_surname']} {r['s_name']}"}
         result.append(item)
     return result
 
@@ -314,12 +372,14 @@ def check_answer(user_row, hw_id, idx, answer):
     """Проверяет ответ ученика и начисляет баллы (один раз за задание)."""
     with connect() as conn:
         hw = conn.execute("SELECT * FROM homework WHERE id = ?", (hw_id,)).fetchone()
-        if hw is None or hw["cls"] != user_row["cls"]:
+        if hw is None or hw["cls"] != user_row["cls"] or hw["student_id"] not in (None, user_row["id"]):
             raise AccountError("Задание не найдено.")
         tasks = json.loads(hw["tasks"])
         if not 0 <= idx < len(tasks):
             raise AccountError("Задание не найдено.")
         task = tasks[idx]
+        if task.get("type") == "text":
+            raise AccountError("Это задание с развёрнутым ответом — его проверяет учитель.")
         given = str(answer or "").replace(",", ".").strip()
         expected = task["a"].replace(",", ".").strip()
         if given != expected:
@@ -446,3 +506,89 @@ def progress(cls):
             done.setdefault(r["user_id"], []).append(f"{r['hw_id']}_{r['idx']}")
     studs = sorted(studs, key=lambda r: (r["surname"].lower(), r["name"].lower()))
     return [{"surname": s["surname"], "name": s["name"], "done": done.get(s["id"], [])} for s in studs]
+
+
+# ---------- Развёрнутые ответы: ученик отправляет, учитель проверяет ----------
+
+def submit_text(user_row, hw_id, idx, answer):
+    answer = (answer or "").strip()
+    if not answer:
+        raise AccountError("Напишите ответ.")
+    if len(answer) > 10000:
+        raise AccountError("Ответ слишком длинный: не больше 10 000 символов.")
+    with connect() as conn:
+        hw = conn.execute("SELECT * FROM homework WHERE id = ?", (hw_id,)).fetchone()
+        if hw is None or hw["cls"] != user_row["cls"] or hw["student_id"] not in (None, user_row["id"]):
+            raise AccountError("Задание не найдено.")
+        tasks = json.loads(hw["tasks"])
+        if not 0 <= idx < len(tasks) or tasks[idx].get("type") != "text":
+            raise AccountError("Задание не найдено.")
+        old = conn.execute("SELECT status FROM submissions WHERE user_id = ? AND hw_id = ? AND idx = ?",
+                           (user_row["id"], hw_id, idx)).fetchone()
+        if old and old["status"] == "accepted":
+            raise AccountError("Ответ уже принят учителем.")
+        conn.execute("INSERT OR REPLACE INTO submissions (user_id, hw_id, idx, answer, status, comment, submitted_at) "
+                     "VALUES (?, ?, ?, ?, 'pending', NULL, ?)",
+                     (user_row["id"], hw_id, idx, answer, datetime.now(MOSCOW).isoformat(timespec="seconds")))
+
+
+def pending_submissions(teacher_id, cls):
+    """Ответы учеников класса, которые ждут проверки."""
+    if not teaches(teacher_id, cls):
+        raise AccountError("Этот класс не закреплён за вами.")
+    cls = normalize_class(cls)
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT s.*, u.surname, u.name, h.title, h.tasks FROM submissions s "
+            "JOIN users u ON u.id = s.user_id JOIN homework h ON h.id = s.hw_id "
+            "WHERE h.cls = ? AND s.status = 'pending' ORDER BY s.submitted_at", (cls,)).fetchall()
+    result = []
+    for r in rows:
+        tasks = json.loads(r["tasks"])
+        q = tasks[r["idx"]]["q"] if r["idx"] < len(tasks) else ""
+        result.append({"student_id": r["user_id"], "student": f"{r['surname']} {r['name']}", "hw_id": r["hw_id"],
+                       "idx": r["idx"], "title": r["title"], "q": q, "answer": r["answer"], "submitted_at": r["submitted_at"]})
+    return result
+
+
+def pending_count(teacher_id):
+    with connect() as conn:
+        return conn.execute(
+            "SELECT COUNT(*) FROM submissions s JOIN homework h ON h.id = s.hw_id "
+            "JOIN teacher_classes tc ON tc.cls = h.cls AND tc.teacher_id = ? WHERE s.status = 'pending'",
+            (teacher_id,)).fetchone()[0]
+
+
+def review_submission(teacher_row, student_id, hw_id, idx, accept, comment):
+    """Учитель принимает ответ (баллы — по времени отправки) или возвращает с комментарием."""
+    comment = (comment or "").strip()[:2000]
+    if not accept and not comment:
+        raise AccountError("Напишите, что нужно исправить.")
+    with connect() as conn:
+        sub = conn.execute("SELECT s.*, h.cls, h.title, h.due, h.id AS hid FROM submissions s JOIN homework h ON h.id = s.hw_id "
+                           "WHERE s.user_id = ? AND s.hw_id = ? AND s.idx = ?", (student_id, hw_id, idx)).fetchone()
+        if sub is None or not teaches(teacher_row["id"], sub["cls"]):
+            raise AccountError("Ответ не найден.")
+        if sub["status"] != "pending":
+            raise AccountError("Этот ответ уже проверен.")
+        now = datetime.now().isoformat(timespec="seconds")
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            awarded = 0
+            if accept:
+                hw = conn.execute("SELECT * FROM homework WHERE id = ?", (hw_id,)).fetchone()
+                due = personal_due(conn, hw, student_id)[0]
+                awarded = points_for(due, datetime.fromisoformat(sub["submitted_at"]))
+                cur = conn.execute("INSERT OR IGNORE INTO solved VALUES (?, ?, ?, ?, ?)", (student_id, hw_id, idx, awarded, now))
+                if cur.rowcount == 1 and awarded:
+                    conn.execute("UPDATE users SET pts = pts + ? WHERE id = ?", (awarded, student_id))
+                    conn.execute("INSERT INTO points_log (user_id, delta, reason, created) VALUES (?, ?, ?, ?)",
+                                 (student_id, awarded, f"Домашнее задание «{sub['title']}», задание {idx + 1} (проверил учитель)", now))
+            conn.execute("UPDATE submissions SET status = ?, comment = ?, reviewed_at = ?, reviewed_by = ? "
+                         "WHERE user_id = ? AND hw_id = ? AND idx = ?",
+                         ("accepted" if accept else "returned", comment or None, now, teacher_row["id"], student_id, hw_id, idx))
+            conn.execute("COMMIT")
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
+    return awarded

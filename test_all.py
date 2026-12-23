@@ -19,6 +19,8 @@ TESTS = [
     ("Сервер и панель поддержки", "test_server.py"),
     ("Аккаунты, ДЗ, баллы, чат, подарочки", "test_accounts.py"),
     ("Админка", "test_admin.py"),
+    ("Уроки и теория", "test_lessons.py"),
+    ("Гибкие домашние задания", "test_homework.py"),
     ("Бот: 21 кейс (нужен GigaChat)", "run_tests.py"),
 ]
 

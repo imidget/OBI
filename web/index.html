@@ -46,14 +46,16 @@
 <div class="card" id="rlist" style="margin-top:12px"></div></section>
 <section id="homework"><h1>Домашнее задание</h1>
 <div class="card" id="hwform" hidden style="margin-bottom:14px">
-<label>Класс <select id="hwsel" class="fld" style="max-width:200px"></select></label>
+<div class="row" style="justify-content:flex-start;flex-wrap:wrap;gap:12px"><label>Класс <select id="hwsel" class="fld" style="max-width:200px"></select></label>
+<label>Кому <select id="hwwho" class="fld" style="max-width:260px"><option value="">Всему классу</option></select></label></div>
 <input class="fld" id="hwt" type="text" placeholder="Название, например: Проценты" aria-label="Название">
 <textarea class="fld" id="hwx" rows="3" placeholder="Описание задания" aria-label="Описание"></textarea>
 <p style="margin:12px 0 4px"><b>Задания из банка</b> <span style="color:var(--mute);font-size:14px">отметьте, что выдать классу</span></p>
 <div id="hwbank" style="max-height:230px;overflow:auto;border:1px solid var(--line);border-radius:12px;padding:6px 12px"></div>
-<details style="margin:10px 0"><summary style="cursor:pointer">Добавить своё задание с <a href="https://fipi.ru" target="_blank" rel="noopener" style="color:var(--sage-d)">fipi.ru</a></summary>
-<textarea class="fld" id="hwcq" rows="3" placeholder="Текст задания (скопируйте из открытого банка ФИПИ)" aria-label="Текст задания"></textarea>
-<input class="fld" id="hwca" type="text" placeholder="Правильный ответ (число)" aria-label="Правильный ответ">
+<details style="margin:10px 0"><summary style="cursor:pointer">Добавить своё задание (например, с <a href="https://fipi.ru" target="_blank" rel="noopener" style="color:var(--sage-d)">fipi.ru</a>)</summary>
+<textarea class="fld" id="hwcq" rows="3" placeholder="Текст задания" aria-label="Текст задания"></textarea>
+<label style="display:flex;gap:8px;align-items:center;margin:6px 0"><input type="checkbox" id="hwctext"> Развёрнутый ответ — проверю сам (сочинение, решение с ходом)</label>
+<input class="fld" id="hwca" type="text" placeholder="Правильный ответ (число) — для автопроверки" aria-label="Правильный ответ">
 <button class="btn alt" id="hwcadd" type="button">Добавить в список</button></details>
 <label>Срок сдачи <input class="fld" id="hwd" type="date" style="max-width:200px"></label>
 <p id="hwerr" style="color:var(--bad);margin:4px 0;min-height:1.4em"></p>

@@ -163,6 +163,59 @@ CREATE TABLE IF NOT EXISTS favorites (
     PRIMARY KEY (user_id, kind, hw_id, idx)
 );
 
+-- развёрнутые ответы на задания ДЗ, которые проверяет учитель
+CREATE TABLE IF NOT EXISTS submissions (
+    user_id      INTEGER NOT NULL,
+    hw_id        INTEGER NOT NULL,
+    idx          INTEGER NOT NULL,
+    answer       TEXT NOT NULL,
+    status       TEXT NOT NULL,          -- pending / accepted / returned
+    comment      TEXT,                   -- комментарий учителя
+    submitted_at TEXT NOT NULL,          -- по этому времени считаются баллы за срок
+    reviewed_at  TEXT,
+    reviewed_by  INTEGER,
+    PRIMARY KEY (user_id, hw_id, idx)
+);
+
+-- уроки: задания, которые класс решает на уроке. questions — JSON [{type: choice|number|text, q, options, correct, a}]
+CREATE TABLE IF NOT EXISTS lessons (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    cls        TEXT NOT NULL,
+    title      TEXT NOT NULL,
+    day        TEXT,                    -- дата урока ГГГГ-ММ-ДД
+    summary    TEXT,                    -- конспект (раздел «Теория»)
+    video      TEXT,                    -- ссылка на видео
+    questions  TEXT NOT NULL,
+    created_by INTEGER NOT NULL,
+    created    TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS lessons_cls ON lessons(cls, day);
+
+-- теория: темы по программе класса, у каждой конспект и видеоурок
+CREATE TABLE IF NOT EXISTS topics (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    cls        TEXT NOT NULL,
+    title      TEXT NOT NULL,
+    position   INTEGER NOT NULL,        -- порядок тем по программе
+    summary    TEXT NOT NULL DEFAULT '', -- конспект
+    video      TEXT,                    -- ссылка на видеоурок
+    created_by INTEGER NOT NULL,
+    created    TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS topics_cls ON topics(cls, position);
+
+-- ответы на вопросы урока: в зачёт идёт первый ответ
+CREATE TABLE IF NOT EXISTS lesson_answers (
+    user_id   INTEGER NOT NULL,
+    lesson_id INTEGER NOT NULL,
+    idx       INTEGER NOT NULL,
+    choice    INTEGER NOT NULL,
+    correct   INTEGER NOT NULL,         -- для развёрнутого ответа всегда 0: его смотрит учитель
+    at        TEXT NOT NULL,
+    answer    TEXT,                     -- ответ числом или развёрнутый
+    PRIMARY KEY (user_id, lesson_id, idx)
+);
+
 -- настройки, которые меняет администратор (например, код приглашения учителей)
 CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
@@ -177,11 +230,12 @@ CREATE TABLE IF NOT EXISTS teacher_classes (
 );
 CREATE INDEX IF NOT EXISTS teacher_classes_cls ON teacher_classes(cls);
 
--- «Чат с преподавателем»: у каждого ученика одна переписка (student_id),
--- отвечать может любой учитель. read — прочитано другой стороной.
+-- «Чат с преподавателем»: отдельная переписка ученика с каждым учителем (student_id, teacher_id).
+-- read — прочитано другой стороной.
 CREATE TABLE IF NOT EXISTS messages (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     student_id INTEGER NOT NULL,
+    teacher_id INTEGER,                -- переписка — пара (ученик, учитель)
     sender_id  INTEGER NOT NULL,
     from_role  TEXT NOT NULL,          -- student / teacher
     text       TEXT NOT NULL,
@@ -221,8 +275,38 @@ def _upgrade(conn):
             "INSERT INTO points_log (user_id, delta, reason, created) "
             "SELECT s.user_id, s.pts, 'Домашнее задание «' || h.title || '», задание ' || (s.idx + 1), s.at "
             "FROM solved s JOIN homework h ON h.id = s.hw_id WHERE s.pts > 0")
+    _upgrade_messages(conn)
+    hw_columns = {row[1] for row in conn.execute("PRAGMA table_info(homework)")}
+    if "link" not in hw_columns:  # ссылка на материал к заданию
+        conn.execute("ALTER TABLE homework ADD COLUMN link TEXT")
+    if "student_id" not in hw_columns:  # ДЗ отдельному ученику (пусто — всему классу)
+        conn.execute("ALTER TABLE homework ADD COLUMN student_id INTEGER")
+    la_columns = {row[1] for row in conn.execute("PRAGMA table_info(lesson_answers)")}
+    if "answer" not in la_columns:  # текст ответа: число или развёрнутый ответ
+        conn.execute("ALTER TABLE lesson_answers ADD COLUMN answer TEXT")
     if "pw_ver" not in user_columns:  # растёт при каждой смене пароля: старые входы перестают действовать
         conn.execute("ALTER TABLE users ADD COLUMN pw_ver INTEGER NOT NULL DEFAULT 0")
+
+
+def _upgrade_messages(conn):
+    """Раньше у ученика была одна общая переписка со всеми учителями. Теперь — отдельная с каждым.
+    Ответы учителей относим к их авторам, а сообщения ученика копируем каждому учителю его класса."""
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(messages)")}
+    if "teacher_id" not in columns:
+        conn.execute("ALTER TABLE messages ADD COLUMN teacher_id INTEGER")
+    conn.execute("CREATE INDEX IF NOT EXISTS messages_pair ON messages(student_id, teacher_id, id)")
+    if not conn.execute("SELECT 1 FROM messages WHERE teacher_id IS NULL LIMIT 1").fetchone():
+        return
+    conn.execute("UPDATE messages SET teacher_id = sender_id WHERE teacher_id IS NULL AND from_role = 'teacher'")
+    old = conn.execute("SELECT m.*, u.cls FROM messages m JOIN users u ON u.id = m.student_id "
+                       "WHERE m.teacher_id IS NULL ORDER BY m.id").fetchall()
+    for m in old:
+        teachers = [r[0] for r in conn.execute("SELECT teacher_id FROM teacher_classes WHERE cls = ?", (m["cls"],))]
+        for tid in teachers:
+            conn.execute("INSERT INTO messages (student_id, teacher_id, sender_id, from_role, text, created, read) "
+                         "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                         (m["student_id"], tid, m["sender_id"], m["from_role"], m["text"], m["created"], m["read"]))
+        conn.execute("DELETE FROM messages WHERE id = ?", (m["id"],))
 
 
 @contextmanager

@@ -214,6 +214,56 @@ def homework_delete(user, hw_id):
     return jsonify({"ok": True})
 
 
+@bp.post("/api/homework/<int:hw_id>/edit")
+@need(TEACHER)
+def homework_edit(user, hw_id):
+    cls = accounts.homework_class(hw_id)
+    if cls is None:
+        return error("Задание не найдено.", 404)
+    if not accounts.teaches(user["id"], cls):
+        return not_my_class()
+    try:
+        accounts.update_homework(hw_id, request.get_json(silent=True) or {})
+    except AccountError as e:
+        return error(str(e))
+    return jsonify({"ok": True})
+
+
+@bp.post("/api/homework/submit")
+@need(STUDENT)
+def homework_submit(user):
+    """Развёрнутый ответ на задание — уходит учителю на проверку."""
+    data = request.get_json(silent=True) or {}
+    if ratelimit.hit(f"submit:{user['id']}", 20, 60):
+        return error("Слишком много отправок подряд. Подождите минуту.", 429)
+    try:
+        accounts.submit_text(user, int(data.get("hw_id", 0)), int(data.get("idx", -1)), data.get("answer"))
+    except (AccountError, ValueError, TypeError) as e:
+        return error(str(e) if isinstance(e, AccountError) else "Неверный запрос.")
+    return jsonify({"ok": True})
+
+
+@bp.get("/api/submissions")
+@need(TEACHER)
+def submissions(user):
+    try:
+        return jsonify({"ok": True, "items": accounts.pending_submissions(user["id"], request.args.get("cls", ""))})
+    except AccountError as e:
+        return error(str(e), 403)
+
+
+@bp.post("/api/submissions/review")
+@need(TEACHER)
+def submissions_review(user):
+    data = request.get_json(silent=True) or {}
+    try:
+        awarded = accounts.review_submission(user, int(data.get("student_id", 0)), int(data.get("hw_id", 0)),
+                                             int(data.get("idx", -1)), bool(data.get("accept")), data.get("comment"))
+    except (AccountError, ValueError, TypeError) as e:
+        return error(str(e) if isinstance(e, AccountError) else "Неверный запрос.")
+    return jsonify({"ok": True, "awarded": awarded})
+
+
 @bp.post("/api/homework/check")
 @need(STUDENT)
 def homework_check(user):
@@ -274,7 +324,7 @@ def classes_remove(user):
 @bp.get("/api/my-teachers")
 @need(STUDENT)
 def my_teachers(user):
-    """Ученику: учителя его класса («Мария Петровна»)."""
+    """Ученику: имена учителей его класса («Мария Петровна»)."""
     return jsonify({"ok": True, "teachers": accounts.class_teachers(user["cls"])})
 
 
@@ -322,20 +372,26 @@ def practice_check(user):
 
 
 # ---------- Чат с преподавателем ----------
+# Переписка — пара (ученик, учитель). Ученик указывает ?teacher=ID, учитель — ?student=ID.
+
+def _other_id(user, source):
+    key = "student" if user["role"] == TEACHER else "teacher"
+    return int(source.get(key) or source.get(key + "_id") or 0)
+
 
 @bp.get("/api/messages")
 @need()
 def messages(user):
-    """Ученик — своя переписка; учитель — переписка ученика ?student=ID. ?after=ID — только новые."""
+    """Переписка с учителем (?teacher=ID) или с учеником (?student=ID). ?after=ID — только новые."""
     try:
         after = int(request.args.get("after", 0))
-        student_id = int(request.args.get("student", 0)) if user["role"] == TEACHER else None
+        other = _other_id(user, request.args)
     except ValueError:
         return error("Неверный запрос.")
-    if user["role"] == TEACHER and not student_id:
-        return error("Выберите ученика.")
+    if not other:
+        return error("Выберите, с кем переписка.")
     try:
-        return jsonify({"ok": True, "messages": teacher_chat.thread(user, student_id, after)})
+        return jsonify({"ok": True, "messages": teacher_chat.thread(user, other, after)})
     except AccountError as e:
         return error(str(e), 403)
 
@@ -347,8 +403,7 @@ def message_send(user):
         return error("Вы отправляете сообщения слишком часто. Подождите минуту.", 429)
     data = request.get_json(silent=True) or {}
     try:
-        student_id = int(data.get("student_id") or 0)
-        teacher_chat.send(user, data.get("text"), student_id)
+        teacher_chat.send(user, data.get("text"), _other_id(user, data))
     except (AccountError, ValueError) as e:
         return error(str(e) if isinstance(e, AccountError) else "Неверный запрос.")
     return jsonify({"ok": True})
@@ -360,18 +415,36 @@ def messages_unread(user):
     return jsonify({"ok": True, "unread": teacher_chat.unread_count(user)})
 
 
-@bp.get("/api/threads")
+@bp.get("/api/chat/teachers")
+@need(STUDENT)
+def chat_teachers(user):
+    """Ученику: его учителя для выбора, с кем переписываться."""
+    return jsonify({"ok": True, "teachers": teacher_chat.my_teachers(user)})
+
+
+@bp.get("/api/chat/classes")
 @need(TEACHER)
-def threads(user):
-    return jsonify({"ok": True, "threads": teacher_chat.threads(user["id"])})
+def chat_classes(user):
+    """Учителю: его классы с непрочитанными — первый шаг выбора в чате."""
+    return jsonify({"ok": True, "classes": teacher_chat.class_unread(user["id"])})
+
+
+@bp.get("/api/chat/students")
+@need(TEACHER)
+def chat_students(user):
+    """Учителю: ученики выбранного класса с непрочитанными — второй шаг."""
+    try:
+        return jsonify({"ok": True, "students": teacher_chat.class_students(user["id"], request.args.get("cls", ""))})
+    except AccountError as e:
+        return error(str(e), 403)
 
 
 # ---------- Подарочки, история баллов, продления ----------
 
 def notify_class_teachers(student_row, text):
-    """Сообщение от ученика в «Чат с преподавателем» — его увидят учителя класса."""
+    """Сообщение от ученика в «Чат с преподавателем» — каждому учителю класса в его переписку."""
     try:
-        teacher_chat.send(student_row, text)
+        teacher_chat.send_to_class_teachers(student_row, text)
     except AccountError:
         pass
 
@@ -554,3 +627,149 @@ def favorites_set(user):
     except (ValueError, TypeError):
         return error("Неверный запрос.")
     return jsonify({"ok": True})
+
+
+# ---------- Главная-сводка ----------
+
+@bp.get("/api/dashboard")
+@need()
+def dashboard_view(user):
+    import dashboard
+    data = dashboard.student(user) if user["role"] == STUDENT else dashboard.teacher(user)
+    return jsonify({"ok": True, **data})
+
+
+# ---------- Уроки и теория ----------
+
+@bp.get("/api/lessons")
+@need()
+def lessons_list(user):
+    import lessons
+    try:
+        return jsonify({"ok": True, "lessons": lessons.list_for(user, request.args.get("cls"))})
+    except AccountError as e:
+        return error(str(e), 403)
+
+
+@bp.post("/api/lessons")
+@need(TEACHER)
+def lessons_create(user):
+    import lessons
+    try:
+        lesson_id = lessons.create(user, request.get_json(silent=True) or {})
+    except AccountError as e:
+        return error(str(e))
+    return jsonify({"ok": True, "id": lesson_id})
+
+
+@bp.get("/api/lessons/<int:lesson_id>")
+@need()
+def lessons_detail(user, lesson_id):
+    import lessons
+    try:
+        return jsonify({"ok": True, "lesson": lessons.detail(user, lesson_id)})
+    except AccountError as e:
+        return error(str(e), 404)
+
+
+@bp.delete("/api/lessons/<int:lesson_id>")
+@need(TEACHER)
+def lessons_delete(user, lesson_id):
+    import lessons
+    try:
+        lessons.delete(user, lesson_id)
+    except AccountError as e:
+        return error(str(e), 404)
+    return jsonify({"ok": True})
+
+
+@bp.post("/api/lessons/<int:lesson_id>/answer")
+@need(STUDENT)
+def lessons_answer(user, lesson_id):
+    import lessons
+    if ratelimit.hit(f"lesson:{user['id']}", 60, 60):
+        return error("Слишком много ответов подряд. Подождите минуту.", 429)
+    data = request.get_json(silent=True) or {}
+    try:
+        return jsonify({"ok": True, **lessons.answer(user, lesson_id, int(data.get("idx", -1)),
+                                                     data.get("choice"), data.get("answer"))})
+    except (AccountError, ValueError, TypeError) as e:
+        return error(str(e) if isinstance(e, AccountError) else "Неверный запрос.")
+
+
+@bp.get("/api/lessons/<int:lesson_id>/progress")
+@need(TEACHER)
+def lessons_progress(user, lesson_id):
+    import lessons
+    try:
+        return jsonify({"ok": True, "students": lessons.progress(user, lesson_id)})
+    except AccountError as e:
+        return error(str(e), 404)
+
+
+@bp.get("/api/topics")
+@need()
+def topics_list(user):
+    """Теория: темы класса (ученику — его класса, учителю — ?cls=)."""
+    import theory
+    try:
+        return jsonify({"ok": True, "topics": theory.list_for(user, request.args.get("cls"))})
+    except AccountError as e:
+        return error(str(e), 403)
+
+
+@bp.post("/api/topics")
+@need(TEACHER)
+def topics_create(user):
+    import theory
+    data = request.get_json(silent=True) or {}
+    try:
+        return jsonify({"ok": True, "id": theory.create(user, str(data.get("cls", "")), str(data.get("title", "")))})
+    except AccountError as e:
+        return error(str(e))
+
+
+@bp.post("/api/topics/<int:topic_id>")
+@need(TEACHER)
+def topics_update(user, topic_id):
+    """Изменить тему: title, summary (конспект), video (ссылка) — что пришло."""
+    import theory
+    data = request.get_json(silent=True) or {}
+    try:
+        return jsonify({"ok": True, "topic": theory.update(user, topic_id, data)})
+    except AccountError as e:
+        return error(str(e))
+
+
+@bp.post("/api/topics/<int:topic_id>/move")
+@need(TEACHER)
+def topics_move(user, topic_id):
+    import theory
+    data = request.get_json(silent=True) or {}
+    try:
+        theory.move(user, topic_id, -1 if data.get("dir") == "up" else 1)
+    except AccountError as e:
+        return error(str(e), 404)
+    return jsonify({"ok": True})
+
+
+@bp.delete("/api/topics/<int:topic_id>")
+@need(TEACHER)
+def topics_delete(user, topic_id):
+    import theory
+    try:
+        theory.delete(user, topic_id)
+    except AccountError as e:
+        return error(str(e), 404)
+    return jsonify({"ok": True})
+
+
+@bp.get("/api/lesson-of-day")
+@need()
+def lesson_of_day(user):
+    """Урок дня: ученику — его класса, учителю — класса ?cls=."""
+    import lessons
+    cls = user["cls"] if user["role"] == STUDENT else request.args.get("cls", "")
+    if user["role"] != STUDENT and not accounts.teaches(user["id"], cls):
+        return not_my_class()
+    return jsonify({"ok": True, "lesson": lessons.lesson_of_day(accounts.normalize_class(cls))})

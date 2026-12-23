@@ -73,8 +73,9 @@ def delete_user(user_id):
     """Удаляет аккаунт и всё, что принадлежит только ему."""
     with connect() as conn:
         for table, column in (("solved", "user_id"), ("points_log", "user_id"), ("extensions", "user_id"),
-                              ("purchases", "user_id"), ("attempts", "user_id"), ("favorites", "user_id"),
-                              ("teacher_classes", "teacher_id"), ("messages", "student_id")):
+                              ("purchases", "user_id"), ("attempts", "user_id"), ("favorites", "user_id"), ("lesson_answers", "user_id"), ("submissions", "user_id"),
+                              ("teacher_classes", "teacher_id"), ("messages", "student_id"),
+                              ("messages", "teacher_id")):
             conn.execute(f"DELETE FROM {table} WHERE {column} = ?", (user_id,))
         conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
 

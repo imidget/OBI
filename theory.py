@@ -1,0 +1,165 @@
+"""Теория: темы по программе класса. Учитель сам добавляет темы, у каждой темы есть
+конспект (текст) и видеоурок (ссылка). Ученик видит темы своего класса.
+
+Ссылку на видео сервер превращает в адрес плеера, чтобы видео играло прямо на сайте:
+YouTube, RuTube, VK Видео и прямые ссылки на файлы .mp4/.webm. Ссылки на другие сайты
+остаются ссылками — такое видео открывается в новой вкладке.
+"""
+
+import re
+from datetime import datetime
+from urllib.parse import parse_qs, urlparse
+
+import accounts
+from accounts import AccountError, STUDENT
+from db import connect
+
+MAX_TOPICS = 200
+URL_PATTERN = re.compile(r"^https://[^\s<>\"']{4,500}$")
+YT_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
+RUTUBE_ID = re.compile(r"^[0-9a-f]{32}$")
+
+
+def embed(url):
+    """Адрес плеера для ссылки на видео: {"kind": "iframe"|"file", "src": ...} или None."""
+    if not url or not URL_PATTERN.match(url):
+        return None
+    u = urlparse(url)
+    host = (u.hostname or "").lower()
+    if host.startswith("www."):
+        host = host[4:]
+    if host.startswith("m."):
+        host = host[2:]
+    parts = [p for p in u.path.split("/") if p]
+    query = parse_qs(u.query)
+
+    if host in ("youtube.com", "youtu.be", "youtube-nocookie.com"):
+        vid = None
+        if host == "youtu.be" and parts:
+            vid = parts[0]
+        elif parts[:1] == ["watch"]:
+            vid = (query.get("v") or [None])[0]
+        elif len(parts) >= 2 and parts[0] in ("embed", "shorts", "live"):
+            vid = parts[1]
+        if vid and YT_ID.match(vid):
+            return {"kind": "iframe", "src": f"https://www.youtube-nocookie.com/embed/{vid}"}
+        return None
+
+    if host == "rutube.ru":
+        vid = None
+        if len(parts) >= 2 and parts[0] in ("video", "shorts"):
+            vid = parts[1]
+        elif len(parts) >= 3 and parts[:2] == ["play", "embed"]:
+            vid = parts[2]
+        if vid and RUTUBE_ID.match(vid):
+            return {"kind": "iframe", "src": f"https://rutube.ru/play/embed/{vid}"}
+        return None
+
+    if host in ("vk.com", "vkvideo.ru", "vk.ru"):
+        oid = vid = None
+        m = re.search(r"video(-?\d+)_(\d+)", u.path + "?" + u.query)
+        if m:
+            oid, vid = m.group(1), m.group(2)
+        elif parts[:1] == ["video_ext.php"]:
+            oid, vid = (query.get("oid") or [None])[0], (query.get("id") or [None])[0]
+        if oid and vid and re.fullmatch(r"-?\d+", oid) and vid.isdigit():
+            src = f"https://vk.com/video_ext.php?oid={oid}&id={vid}"
+            h = (query.get("hash") or [""])[0]
+            if re.fullmatch(r"[0-9a-f]{4,40}", h):
+                src += "&hash=" + h
+            return {"kind": "iframe", "src": src}
+        return None
+
+    if re.search(r"\.(mp4|webm|ogg)$", u.path, re.I):
+        return {"kind": "file", "src": url}
+    return None
+
+
+def _clean_video(video):
+    video = (video or "").strip()
+    if video and not URL_PATTERN.match(video):
+        raise AccountError("Ссылка на видео должна начинаться с https://")
+    return video or None
+
+
+def _item(row):
+    return {"id": row["id"], "title": row["title"], "position": row["position"],
+            "summary": row["summary"] or "", "video": row["video"], "embed": embed(row["video"])}
+
+
+def _get(topic_id):
+    with connect() as conn:
+        return conn.execute("SELECT * FROM topics WHERE id = ?", (topic_id,)).fetchone()
+
+
+def _own(teacher_row, topic_id):
+    row = _get(topic_id)
+    if row is None or not accounts.teaches(teacher_row["id"], row["cls"]):
+        raise AccountError("Тема не найдена среди ваших классов.")
+    return row
+
+
+def list_for(user, cls=None):
+    """Темы класса по порядку программы."""
+    if user["role"] == STUDENT:
+        cls = user["cls"]
+    elif not accounts.teaches(user["id"], cls or ""):
+        raise AccountError("Этот класс не закреплён за вами.")
+    with connect() as conn:
+        rows = conn.execute("SELECT * FROM topics WHERE cls = ? ORDER BY position, id",
+                            (accounts.normalize_class(cls),)).fetchall()
+    return [_item(r) for r in rows]
+
+
+def create(teacher_row, cls, title):
+    if not accounts.teaches(teacher_row["id"], cls or ""):
+        raise AccountError("Этот класс не закреплён за вами.")
+    title = (title or "").strip()[:200]
+    if not title:
+        raise AccountError("Напишите название темы.")
+    cls = accounts.normalize_class(cls)
+    with connect() as conn:
+        count, last = conn.execute("SELECT COUNT(*), COALESCE(MAX(position), 0) FROM topics WHERE cls = ?", (cls,)).fetchone()
+        if count >= MAX_TOPICS:
+            raise AccountError(f"В классе не больше {MAX_TOPICS} тем.")
+        cur = conn.execute("INSERT INTO topics (cls, title, position, created_by, created) VALUES (?, ?, ?, ?, ?)",
+                           (cls, title, last + 1, teacher_row["id"], datetime.now().isoformat(timespec="seconds")))
+        return cur.lastrowid
+
+
+def update(teacher_row, topic_id, data):
+    """Меняет то, что пришло: название, конспект, видео. Возвращает тему."""
+    _own(teacher_row, topic_id)
+    fields = {}
+    if "title" in data:
+        title = str(data.get("title") or "").strip()[:200]
+        if not title:
+            raise AccountError("Напишите название темы.")
+        fields["title"] = title
+    if "summary" in data:
+        fields["summary"] = str(data.get("summary") or "").strip()[:30000]
+    if "video" in data:
+        fields["video"] = _clean_video(str(data.get("video") or ""))
+    if fields:
+        with connect() as conn:
+            conn.execute(f"UPDATE topics SET {', '.join(k + ' = ?' for k in fields)} WHERE id = ?",
+                         (*fields.values(), topic_id))
+    return _item(_get(topic_id))
+
+
+def move(teacher_row, topic_id, direction):
+    """Сдвигает тему вверх (-1) или вниз (+1) в программе."""
+    row = _own(teacher_row, topic_id)
+    op, order = ("<", "DESC") if direction < 0 else (">", "ASC")
+    with connect() as conn:
+        other = conn.execute(f"SELECT id, position FROM topics WHERE cls = ? AND position {op} ? ORDER BY position {order} LIMIT 1",
+                             (row["cls"], row["position"])).fetchone()
+        if other:
+            conn.execute("UPDATE topics SET position = ? WHERE id = ?", (other["position"], row["id"]))
+            conn.execute("UPDATE topics SET position = ? WHERE id = ?", (row["position"], other["id"]))
+
+
+def delete(teacher_row, topic_id):
+    _own(teacher_row, topic_id)
+    with connect() as conn:
+        conn.execute("DELETE FROM topics WHERE id = ?", (topic_id,))
