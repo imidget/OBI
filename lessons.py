@@ -111,11 +111,12 @@ def create(teacher_row, data):
     if not accounts.teaches(teacher_row["id"], cls):
         raise AccountError("Этот класс не закреплён за вами.")
     title, day, questions = _clean(data)
+    subject = accounts.pick_subject(teacher_row["id"], data.get("subject"))
     with connect() as conn:
         cur = conn.execute(
-            "INSERT INTO lessons (cls, title, day, summary, video, questions, created_by, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO lessons (cls, title, day, summary, video, questions, created_by, created, subject) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (accounts.normalize_class(cls), title, day, "", None, json.dumps(questions, ensure_ascii=False),
-             teacher_row["id"], datetime.now().isoformat(timespec="seconds")))
+             teacher_row["id"], datetime.now().isoformat(timespec="seconds"), subject))
         return cur.lastrowid
 
 
@@ -165,7 +166,7 @@ def list_for(user, cls=None):
         result = []
         for r in rows:
             qs = _questions(r)
-            item = {"id": r["id"], "title": r["title"], "day": r["day"], "has_summary": bool(r["summary"]),
+            item = {"id": r["id"], "title": r["title"], "day": r["day"], "subject": r["subject"] or "", "has_summary": bool(r["summary"]),
                     "summary": r["summary"], "video": r["video"], "questions": len(qs)}
             if user["role"] == STUDENT:
                 item["status"] = _status(conn, user["id"], r["id"], qs)
@@ -180,7 +181,7 @@ def lesson_of_day(cls):
     """Последний урок класса с датой не позже сегодня (или без даты)."""
     with connect() as conn:
         row = conn.execute(
-            "SELECT id, title, day FROM lessons WHERE cls = ? AND (day IS NULL OR day <= ?) "
+            "SELECT id, title, day, COALESCE(subject, '') AS subject FROM lessons WHERE cls = ? AND (day IS NULL OR day <= ?) "
             "ORDER BY COALESCE(day, substr(created, 1, 10)) DESC, id DESC LIMIT 1",
             (cls, today().isoformat())).fetchone()
     return dict(row) if row else None
@@ -191,7 +192,7 @@ def detail(user, lesson_id):
     row = _get(lesson_id)
     _check_access(user, row)
     questions = _questions(row)
-    result = {"id": row["id"], "cls": row["cls"], "title": row["title"], "day": row["day"],
+    result = {"id": row["id"], "cls": row["cls"], "title": row["title"], "day": row["day"], "subject": row["subject"] or "",
               "summary": row["summary"], "video": row["video"]}
     if user["role"] != STUDENT:
         result["questions"] = questions
@@ -327,7 +328,7 @@ def copy(teacher_row, lesson_id, to_cls):
         raise AccountError("Выберите другой класс.")
     with connect() as conn:
         cur = conn.execute(
-            "INSERT INTO lessons (cls, title, day, summary, video, questions, created_by, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO lessons (cls, title, day, summary, video, questions, created_by, created, subject) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (to_cls, row["title"], row["day"], row["summary"], row["video"], row["questions"], teacher_row["id"],
-             datetime.now().isoformat(timespec="seconds")))
+             datetime.now().isoformat(timespec="seconds"), row["subject"]))
         return cur.lastrowid

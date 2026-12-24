@@ -2,7 +2,7 @@ const pages=[["home","Главная"],["lesson","Урок"],["rating","Рейт
 const nav=document.getElementById('nav');
 function buildNav(role){if(role=='parent'){const p=[['home','Мой ребёнок'],['sep'],['settings','Настройки'],['profile','Профиль']];nav.innerHTML='<div class="navtop"><div class="logo">Вектор успеха</div><button class="navclose" data-act="navclose" aria-label="Свернуть меню" title="Свернуть меню">✕</button></div>'+p.map(x=>x[0]=="sep"?'<div class="sep"></div>':`<button data-go="${x[0]}"><span class="ni" aria-hidden="true">${x[0]=='home'?'👨‍👩‍👧':ICONS[x[0]]||''}</span><span class="nl">${x[1]}</span></button>`).join('')+'<div class="sep"></div><button data-act="out"><span class="ni" aria-hidden="true">🚪</span>Выйти</button>';buildTabbar(role);return}const p=pages.filter(x=>!(role=='teacher'&&(x[0]=='motivation'||x[0]=='favs'))).map(x=>x[0]=='chat'&&role=='teacher'?['chat','Чат с учениками']:x);if(role=='teacher'){p.splice(1,0,["students","Ученики"],["gradebook","Журнал"]);p.splice(p.findIndex(x=>x[0]=='homework')+1,0,["checking","Проверка"])}
 nav.innerHTML='<div class="navtop"><div class="logo">Вектор успеха</div><button class="navclose" data-act="navclose" aria-label="Свернуть меню" title="Свернуть меню">✕</button></div>'+p.map(x=>x[0]=="sep"?'<div class="sep"></div>':`<button data-go="${x[0]}"><span class="ni" aria-hidden="true">${ICONS[x[0]]||''}</span><span class="nl">${x[1]}</span></button>`).join('')+'<div class="sep"></div><button data-act="out"><span class="ni" aria-hidden="true">🚪</span>Выйти</button>';buildTabbar(role)}
-function go(id){setNav(false);syncTabs(id);document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id==id));nav.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.go==id));scrollTo(0,0);if(cur&&cur.r=='teacher'){if(id=='rating'){rsel.value=curCls;renderRating()}if(id=='homework'){hwsel.value=curCls}}if(id=='homework'){if(!hwKeep){hwSubj=null;hwOpenId=null}hwKeep=false;renderHW()}if(id=='students')renderStudents();if(id=='chat')openChat();if(id=='home'&&cur&&cur.r=='teacher')renderTeacherHome().then(updateUnread);if(id=='home'&&cur&&cur.r=='parent')renderParentHome();if(id=='profile'&&cur&&cur.r=='parent')renderParentProfile();if(id=='gifts')renderGifts();if(id=='lesson')renderLessons();if(id=='settings')renderSettings();if(id=='gradebook')renderGradebook();if(id=='checking'){chk={subj:null,cls:null,hw:null,student:null};renderChecking()}if(id=='theory'){topicOpen=null;topicPane='';renderTheory()}if(id=='review')renderReview();if(id=='motivation')renderMotivation();if(id=='favs')renderFavs();if(id=='profile'&&cur&&cur.r=='student')renderProfileExtras()}
+function go(id){setNav(false);syncTabs(id);document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id==id));nav.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.go==id));scrollTo(0,0);if(cur&&cur.r=='teacher'){if(id=='rating'){rsel.value=curCls;renderRating()}if(id=='homework'){hwsel.value=curCls}}if(id=='homework'){if(!hwKeep){hwSubj=null;hwOpenId=null}hwKeep=false;renderHW()}if(id=='students')renderStudents();if(id=='chat')openChat();if(id=='home'&&cur&&cur.r=='teacher')renderTeacherHome().then(updateUnread);if(id=='home'&&cur&&cur.r=='parent')renderParentHome();if(id=='profile'&&cur&&cur.r=='parent')renderParentProfile();if(id=='gifts')renderGifts();if(id=='lesson')renderLessons();if(id=='settings')renderSettings();if(id=='gradebook')renderGradebook();if(id=='checking'){chk={subj:null,cls:null,hw:null,student:null};renderChecking()}if(id=='theory'){topicOpen=null;topicPane='';stTheorySubj=null;renderTheory()}if(id=='review')renderReview();if(id=='motivation')renderMotivation();if(id=='favs')renderFavs();if(id=='profile'&&cur&&cur.r=='student')renderProfileExtras()}
 document.addEventListener('click',e=>{const t=e.target.closest('[data-go]');if(t)go(t.dataset.go)});
 // Уроки (раньше здесь были три вшитых вопроса) теперь создаёт учитель — см. раздел «Уроки» ниже
 // Банк заданий загружается с сервера (bank.py) после входа:
@@ -707,7 +707,7 @@ function logoutView() {
   setNav(false);
   chatStudent = null; chatTeacher = null; chatClass = ''; chatLastId = 0; msgs.innerHTML = ''; chatPicker.innerHTML = ''; myClasses = []; curCls = ''; studCls = ''; giftCls = ''; document.getElementById('gradebook').innerHTML = '';
   giftsSection.innerHTML = ''; pcard.innerHTML = ''; reviewSection.innerHTML = ''; favsSection.innerHTML = ''; motivationSection.innerHTML = '';
-  favSet = new Set(); reviewCls = ''; lessonCls = ''; openLessonId = null; topicOpen = null; topicPane = ''; lessonSection.innerHTML = ''; theorySection.innerHTML = ''; // данные прошлого пользователя не остаются на странице // чужая переписка не остаётся на экране
+  favSet = new Set(); reviewCls = ''; lessonCls = ''; teachSubj = null; stLessonSubj = null; stTheorySubj = null; openLessonId = null; topicOpen = null; topicPane = ''; lessonSection.innerHTML = ''; theorySection.innerHTML = ''; // данные прошлого пользователя не остаются на странице // чужая переписка не остаётся на экране
   T = []; showT(); // банк учителя с ответами не остаётся в памяти страницы
   document.body.classList.add('auth');
   drawForm();
@@ -884,18 +884,53 @@ function lessonStatusTag(st) {
   return '<span class="tag" style="background:var(--sky)">не начат</span>';
 }
 
+// ---------- Предметы в «Уроке» и «Теории» ----------
+// Ученик сначала выбирает предмет; учитель с несколькими предметами ведёт каждый отдельно.
+let teachSubj = null;        // у учителя: какой предмет открыт в «Уроке» и «Теории»
+let stLessonSubj = null, stTheorySubj = null;   // у ученика: выбранный предмет
+const subjName = s => s || 'Без предмета';
+function teacherSubjects(items) {
+  const mine = (cur && cur.user.subjects) || [];
+  const extra = [...new Set(items.map(x => x.subject || ''))].filter(x => x && !mine.includes(x));
+  const list = [...mine, ...extra];
+  if (!list.length || items.some(x => !x.subject)) list.push('');
+  if (!list.includes(teachSubj)) teachSubj = list[0];
+  return list;
+}
+const teacherSubjectSelect = (id, list) => list.length > 1
+  ? `<label>Предмет <select class="fld" id="${id}" style="max-width:240px">${list.map(x => `<option value="${esc(x)}"${x == teachSubj ? ' selected' : ''}>${esc(subjName(x))}</option>`).join('')}</select></label>` : '';
+// Островки предметов для ученика: название, сколько всего и сколько нового
+function subjectTiles(groups, attr, note) {
+  const names = Object.keys(groups).sort((a, b) => (a == '') - (b == '') || a.localeCompare(b, 'ru'));
+  return `<p class="meta" style="margin-top:0">Выберите предмет.</p><div class="tiles">${names.map(n => `<div class="card tile go" ${attr}="${esc(n)}" role="button" tabindex="0"><h3>📘 ${esc(subjName(n))}</h3><p>${note(groups[n])}</p></div>`).join('')}</div>`;
+}
+const groupBySubject = list => list.reduce((g, x) => ((g[x.subject || ''] = g[x.subject || ''] || []).push(x), g), {});
+
 async function renderLessons() {
   if (!cur) return;
   stopLive();
-  if (!lessonKeep) openLessonId = null;
+  if (!lessonKeep) { openLessonId = null; stLessonSubj = null }
   lessonKeep = false;
   if (openLessonId) return renderLesson(openLessonId);
   if (cur.r == 'teacher') return renderTeacherLessons();
   const r = await api('/api/lessons');
   const list = r.ok ? r.lessons : [];
-  lessonSection.innerHTML = '<h1>Урок</h1><p style="color:var(--mute)">Уроки вашего класса: конспект, видео и проверочные вопросы.</p>' + (list.length
-    ? `<div class="card">${list.map(l => `<div class="list-row go" data-open-lesson="${l.id}" role="button" tabindex="0"><span class="ni" aria-hidden="true">📖</span><div class="grow"><b>${esc(l.title)}</b> ${lessonStatusTag(l.status)}<div class="meta">${l.day ? fmtD(l.day) : 'без даты'}${l.video ? ' · есть видео' : ''}${l.questions ? ` · вопросов: ${l.questions}` : ''}</div></div></div>`).join('')}</div>`
-    : emptyState('📖', 'Уроков пока нет', 'Когда учитель добавит урок для вашего класса, он появится здесь. А пока можно потренироваться.', 'Перейти в «Практику»', 'practice'));
+  const groups = groupBySubject(list);
+  if (stLessonSubj !== null && !groups[stLessonSubj]) stLessonSubj = null;
+  if (!list.length) {
+    lessonSection.innerHTML = '<h1>Урок</h1>' + emptyState('📖', 'Уроков пока нет', 'Когда учитель добавит урок для вашего класса, он появится здесь. А пока можно потренироваться.', 'Перейти в «Практику»', 'practice');
+    return;
+  }
+  if (stLessonSubj === null) {  // шаг 1: предметы
+    lessonSection.innerHTML = '<h1>Урок</h1>' + subjectTiles(groups, 'data-lsubj', g => {
+      const left = g.filter(l => l.questions && !(l.status && l.status.done)).length;
+      return `Уроков: <b style="color:var(--ink)">${g.length}</b>${left ? `<br>Не пройдено: ${left}` : '<br>Все пройдены ✓'}`;
+    });
+    return;
+  }
+  const items = groups[stLessonSubj];  // шаг 2: уроки предмета
+  lessonSection.innerHTML = `<h1>Урок</h1><div class="row" style="justify-content:flex-start;margin-bottom:6px"><button class="btn alt" data-lsubjback>← Все предметы</button></div><h2 style="margin:10px 0">${esc(subjName(stLessonSubj))}</h2>
+<div class="card">${items.map(l => `<div class="list-row go" data-open-lesson="${l.id}" role="button" tabindex="0"><span class="ni" aria-hidden="true">📖</span><div class="grow"><b>${esc(l.title)}</b> ${lessonStatusTag(l.status)}<div class="meta">${l.day ? fmtD(l.day) : 'без даты'}${l.video ? ' · есть видео' : ''}${l.questions ? ` · заданий: ${l.questions}` : ''}</div></div></div>`).join('')}</div>`;
 }
 
 async function renderLesson(id) {
@@ -903,6 +938,7 @@ async function renderLesson(id) {
   if (!r.ok) { openLessonId = null; return renderLessons() }
   const l = r.lesson, teacher = cur.r == 'teacher';
   openLessonId = id;
+  if (!teacher) stLessonSubj = l.subject || '';  // «← Все уроки» вернёт к урокам этого предмета
   let quiz = '';
   if (l.questions.length) {
     if (teacher) {
@@ -991,9 +1027,12 @@ async function renderTeacherLessons() {
   await ensureClasses();
   if (!lessonCls) { lessonSection.innerHTML = '<h1>Урок</h1>' + emptyState('👥', 'Сначала добавьте свои классы', 'Классы добавляются в разделе «Ученики». После этого здесь можно будет создавать для них уроки.', 'Добавить класс', 'students'); return }
   const r = await api('/api/lessons?cls=' + encodeURIComponent(lessonCls));
-  const list = r.ok ? r.lessons : [];
-  lessonSection.innerHTML = `<h1>Урок</h1><p style="color:var(--mute)">Задания, которые ученики решают на уроке в школе. Конспекты и видео — в разделе «Теория».</p><label>Класс <select class="fld" id="lessonsel" style="max-width:200px">${myClasses.map(c => `<option${c == lessonCls ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
-<details class="card" id="lnew" style="margin:12px 0"${list.length ? '' : ' open'}><summary style="cursor:pointer;font-weight:700">➕ Новый урок для ${esc(lessonCls)}</summary>
+  const all = r.ok ? r.lessons : [];
+  const subjects = teacherSubjects(all);
+  const list = all.filter(l => (l.subject || '') == teachSubj);
+  const canCreate = teachSubj || !((cur.user.subjects || []).length);  // в «Без предмета» новые уроки не создаём
+  lessonSection.innerHTML = `<h1>Урок</h1><p style="color:var(--mute)">Задания, которые ученики решают на уроке в школе. Конспекты и видео — в разделе «Теория».</p><div class="row" style="justify-content:flex-start;flex-wrap:wrap;gap:12px"><label>Класс <select class="fld" id="lessonsel" style="max-width:200px">${myClasses.map(c => `<option${c == lessonCls ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></label>${teacherSubjectSelect('lsubjsel', subjects)}</div>
+${!canCreate ? '<p class="meta">Здесь уроки, созданные до появления предметов. Новый урок создайте в разделе своего предмета.</p>' : ''}<details class="card" id="lnew" style="margin:12px 0"${list.length ? '' : ' open'}${canCreate ? '' : ' hidden'}><summary style="cursor:pointer;font-weight:700">➕ Новый урок${teachSubj ? ' по предмету «' + esc(teachSubj) + '»' : ''} для ${esc(lessonCls)}</summary>
 <input class="fld" id="ltitle" placeholder="Тема урока, например: Дроби и проценты" aria-label="Тема урока">
 <label>Дата урока <input class="fld" type="date" id="lday" value="${new Date().toLocaleDateString('sv-SE')}" style="max-width:200px"></label>
 <h3 style="margin:16px 0 4px">Задания на урок</h3>
@@ -1003,7 +1042,7 @@ async function renderTeacherLessons() {
 <div id="lqs"></div><button class="btn alt" type="button" id="laddq">+ Своё задание</button>
 <p id="lerr" style="color:var(--bad);min-height:1.4em;margin:10px 0 4px"></p><button class="btn" id="lsave">Сохранить урок</button></details>
 ${list.length ? `<div class="card">${list.map(l => `<div class="list-row"><span class="ni" aria-hidden="true">📖</span><div class="grow"><b class="go" data-open-lesson="${l.id}" role="button" tabindex="0" style="cursor:pointer;text-decoration:underline">${esc(l.title)}</b><div class="meta">${l.day ? fmtD(l.day) : 'без даты'}${l.questions ? ` · заданий: ${l.questions} · прошли ${l.done} из ${l.students}` : ''}</div><div data-lprog="${l.id}"></div></div><div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">${l.questions ? `<button class="btn alt" data-lwho="${l.id}">Кто прошёл</button>` : ''}${copyBtn('lesson', l.id, lessonCls)}<button class="btn alt" data-ldel="${l.id}">Удалить</button></div></div>`).join('')}</div>`
-    : emptyState('📖', `Уроков для ${esc(lessonCls)} пока нет`, 'Создайте первый урок в форме выше — он станет «уроком дня» для класса.', '', '')}`;
+    : emptyState('📖', `Уроков для ${esc(lessonCls)}${teachSubj ? ' по предмету «' + esc(teachSubj) + '»' : ''} пока нет`, 'Создайте первый урок в форме выше — он станет «уроком дня» для класса.', '', '')}`;
 }
 
 // ---------- Урок в реальном времени: кто ответил и сколько верно, обновляется сам ----------
@@ -1082,6 +1121,7 @@ function addOption(block) {
 
 lessonSection.addEventListener('change', e => {
   if (e.target.id == 'lessonsel') { lessonCls = e.target.value; renderTeacherLessons() }
+  if (e.target.id == 'lsubjsel') { teachSubj = e.target.value; renderTeacherLessons() }
   if (e.target.matches('[data-qtype]')) {
     const block = e.target.closest('[data-q]');
     block.querySelectorAll('[data-show]').forEach(x => x.hidden = x.dataset.show != e.target.value);
@@ -1100,7 +1140,10 @@ lessonSection.addEventListener('change', e => {
   }
 });
 lessonSection.addEventListener('click', async e => {
-  if (e.target.closest('[data-lessons-back]')) { stopLive(); openLessonId = null; return renderLessons() }
+  if (e.target.closest('[data-lessons-back]')) { stopLive(); openLessonId = null; lessonKeep = true; return renderLessons() }
+  const ls = e.target.closest('[data-lsubj]');
+  if (ls) { stLessonSubj = ls.dataset.lsubj; lessonKeep = true; return renderLessons() }
+  if (e.target.closest('[data-lsubjback]')) { stLessonSubj = null; lessonKeep = true; return renderLessons() }
   const lv = e.target.closest('[data-live]');
   if (lv) return startLive(+lv.dataset.live);
   if (e.target.closest('[data-live-exit]')) { const id = liveId; stopLive(); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); return renderLesson(id) }
@@ -1144,7 +1187,7 @@ lessonSection.addEventListener('click', async e => {
       const kept = options.map((o, i) => [o.trim(), i]).filter(x => x[0]);
       return { type, q, options: kept.map(x => x[0]), correct: Math.max(0, kept.findIndex(x => x[1] == marked)), img };
     });
-    const body = { cls: lessonCls, title: ltitle.value, day: lday.value, questions: [...fromBank, ...own] };
+    const body = { cls: lessonCls, subject: teachSubj || '', title: ltitle.value, day: lday.value, questions: [...fromBank, ...own] };
     lsave.disabled = true;
     const r = await api('/api/lessons', 'POST', body);
     lsave.disabled = false;
@@ -1163,7 +1206,7 @@ document.addEventListener('click', e => {
   if (document.getElementById('lesson').classList.contains('on')) renderLessons(); else go('lesson');
 });
 document.addEventListener('keydown', e => {
-  const t = e.target.closest && e.target.closest('[data-open-lesson]');
+  const t = e.target.closest && e.target.closest('[data-open-lesson],[data-lsubj]');
   if (t && (e.key == 'Enter' || e.key == ' ') && t.tagName != 'BUTTON') { e.preventDefault(); t.click() }
 });
 
@@ -1184,16 +1227,22 @@ async function renderTheory() {
   if (!cur) return;
   if (cur.r == 'teacher') return renderTeacherTheory();
   const r = await api('/api/topics');
-  const list = (r.ok ? r.topics : []).filter(t => t.summary || t.video);
+  const all = (r.ok ? r.topics : []).filter(t => t.summary || t.video);
   if (topicOpen) {
-    const t = list.find(x => x.id == topicOpen);
-    if (t) return renderStudentTopic(t);
+    const t = all.find(x => x.id == topicOpen);
+    if (t) { stTheorySubj = t.subject || ''; return renderStudentTopic(t) }
     topicOpen = null;
   }
-  theorySection.innerHTML = `<h1>Теория</h1><p style="color:var(--mute)">Темы вашего класса. Выберите тему, чтобы открыть конспект или видеоурок.</p>`
-    + (list.length
-      ? `<div class="card">${list.map((t, i) => `<div class="list-row go" data-topic="${t.id}" role="button" tabindex="0" style="cursor:pointer"><span class="ni" aria-hidden="true">${i + 1}</span><div class="grow"><b>${esc(t.title)}</b><div class="meta">${[t.summary && '📘 конспект', t.video && '🎬 видеоурок'].filter(Boolean).join(' · ')}</div></div></div>`).join('')}</div>`
-      : emptyState('📘', 'Конспектов пока нет', 'Когда учитель добавит конспект или видео по теме, они появятся здесь.', '', ''));
+  const groups = groupBySubject(all);
+  if (stTheorySubj !== null && !groups[stTheorySubj]) stTheorySubj = null;
+  if (!all.length) { theorySection.innerHTML = '<h1>Теория</h1>' + emptyState('📘', 'Конспектов пока нет', 'Когда учитель добавит конспект или видео по теме, они появятся здесь.', '', ''); return }
+  if (stTheorySubj === null) {  // шаг 1: предметы
+    theorySection.innerHTML = '<h1>Теория</h1>' + subjectTiles(groups, 'data-tsubj', g => `Тем: <b style="color:var(--ink)">${g.length}</b>${g.some(t => t.video) ? '<br>есть видеоуроки' : ''}`);
+    return;
+  }
+  const list = groups[stTheorySubj];  // шаг 2: темы предмета по порядку программы
+  theorySection.innerHTML = `<h1>Теория</h1><div class="row" style="justify-content:flex-start;margin-bottom:6px"><button class="btn alt" data-tsubjback>← Все предметы</button></div><h2 style="margin:10px 0 4px">${esc(subjName(stTheorySubj))}</h2><p style="color:var(--mute);margin-top:0">Выберите тему, чтобы открыть конспект или видеоурок.</p>
+<div class="card">${list.map((t, i) => `<div class="list-row go" data-topic="${t.id}" role="button" tabindex="0" style="cursor:pointer"><span class="ni" aria-hidden="true">${i + 1}</span><div class="grow"><b>${esc(t.title)}</b><div class="meta">${[t.summary && '📘 конспект', t.video && '🎬 видеоурок'].filter(Boolean).join(' · ')}</div></div></div>`).join('')}</div>`;
 }
 
 // Ученик: тема → островки «Конспект» и «Видеоурок», открыт тот, что выбран
@@ -1215,24 +1264,28 @@ async function renderTeacherTheory() {
   await ensureClasses();
   if (!lessonCls) { theorySection.innerHTML = '<h1>Теория</h1>' + emptyState('👥', 'Сначала добавьте свои классы', 'Классы добавляются в разделе «Ученики». После этого здесь можно будет вести темы по программе.', 'Добавить класс', 'students'); return }
   const r = await api('/api/topics?cls=' + encodeURIComponent(lessonCls));
-  const list = r.ok ? r.topics : [];
+  const all = r.ok ? r.topics : [];
   if (topicOpen) {
-    const t = list.find(x => x.id == topicOpen);
+    const t = all.find(x => x.id == topicOpen);
     if (t) return renderTopic(t);
     topicOpen = null;
   }
-  theorySection.innerHTML = `<h1>Теория</h1><p style="color:var(--mute)">Темы по программе класса ${esc(lessonCls)}. Нажмите на тему, чтобы добавить конспект и видеоурок.</p>`
-    + (myClasses.length > 1 ? `<label>Класс <select class="fld" id="theorysel" style="max-width:200px">${myClasses.map(c => `<option${c == lessonCls ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></label>` : '')
-    + `<div class="card" style="margin:12px 0"><div class="row" style="gap:8px"><input class="fld" id="tnew" style="margin:0" placeholder="Новая тема, например: Дроби и проценты" aria-label="Название новой темы"><button class="btn" id="tadd">Добавить тему</button></div><p id="terr" style="color:var(--bad);min-height:1.2em;margin:6px 0 0"></p>
+  const subjects = teacherSubjects(all);
+  const list = all.filter(t => (t.subject || '') == teachSubj);
+  const canCreate = teachSubj || !((cur.user.subjects || []).length);
+  theorySection.innerHTML = `<h1>Теория</h1><p style="color:var(--mute)">Темы по программе: класс ${esc(lessonCls)}${teachSubj ? ', ' + esc(teachSubj) : ''}. Нажмите на тему, чтобы добавить конспект и видеоурок.</p>`
+    + `<div class="row" style="justify-content:flex-start;flex-wrap:wrap;gap:12px">${myClasses.length > 1 ? `<label>Класс <select class="fld" id="theorysel" style="max-width:200px">${myClasses.map(c => `<option${c == lessonCls ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></label>` : ''}${teacherSubjectSelect('tsubjsel', subjects)}</div>`
+    + (canCreate ? '' : '<p class="meta">Здесь темы, созданные до появления предметов. Новые темы добавляйте в разделе своего предмета.</p>')
+    + `<div class="card" style="margin:12px 0"${canCreate || list.length ? '' : ' hidden'}><div class="row" style="gap:8px"${canCreate ? '' : ' hidden'}><input class="fld" id="tnew" style="margin:0" placeholder="Новая тема, например: Дроби и проценты" aria-label="Название новой темы"><button class="btn" id="tadd">Добавить тему</button></div><p id="terr" style="color:var(--bad);min-height:1.2em;margin:6px 0 0"></p>
 ${list.length && otherClasses(lessonCls).length ? `<details id="tcopy"><summary style="cursor:pointer;font-weight:600">📋 Скопировать темы в другой класс</summary>
 <label style="display:block;margin-top:8px">В класс <select class="fld" id="tcopycls" style="max-width:200px">${otherClasses(lessonCls).map(c => `<option>${esc(c)}</option>`).join('')}</select></label>
-<div class="meta" style="margin:6px 0">Отметьте темы — скопируются вместе с конспектом и видео. Темы с таким же названием в том классе пропускаются.</div>
+<div class="meta" style="margin:6px 0">Отметьте темы${teachSubj ? ' по предмету «' + esc(teachSubj) + '»' : ''} — скопируются вместе с конспектом и видео. Темы с таким же названием в том классе пропускаются.</div>
 <label style="display:block;margin:4px 0"><input type="checkbox" id="tcopyall" checked> <b>Все темы</b></label>
 ${list.map(t => `<label style="display:block;margin:4px 0 4px 18px"><input type="checkbox" data-tcopy="${t.id}" checked> ${esc(t.title)}</label>`).join('')}
 <button class="btn" id="tcopygo" style="margin-top:8px">Скопировать</button> <span id="tcopymsg" class="meta" role="status"></span></details>` : ''}</div>`
     + (list.length
       ? `<div class="card">${list.map((t, i) => `<div class="list-row"><span class="ni" aria-hidden="true">${i + 1}</span><div class="grow go" data-topic="${t.id}" role="button" tabindex="0" style="cursor:pointer"><b>${esc(t.title)}</b><div class="meta">${t.summary ? '📘 конспект есть' : '📘 конспекта нет'} · ${t.video ? '🎬 видео есть' : '🎬 видео нет'}</div></div><div style="display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end"><button class="btn alt" data-tmove="up" data-id="${t.id}" aria-label="Выше" title="Выше" ${i == 0 ? 'disabled' : ''} style="padding:6px 12px">↑</button><button class="btn alt" data-tmove="down" data-id="${t.id}" aria-label="Ниже" title="Ниже" ${i == list.length - 1 ? 'disabled' : ''} style="padding:6px 12px">↓</button><button class="btn alt" data-tdel="${t.id}">Удалить</button></div></div>`).join('')}</div>`
-      : emptyState('📘', `Тем для ${esc(lessonCls)} пока нет`, 'Добавьте темы по программе в поле выше — потом к каждой можно прикрепить конспект и видеоурок.', '', ''));
+      : emptyState('📘', `Тем для ${esc(lessonCls)}${teachSubj ? ' по предмету «' + esc(teachSubj) + '»' : ''} пока нет`, 'Добавьте темы по программе в поле выше — потом к каждой можно прикрепить конспект и видеоурок.', '', ''));
 }
 
 function renderTopic(t) {
@@ -1241,7 +1294,7 @@ function renderTopic(t) {
     : topicPane == 'video'
     ? `<div class="card" style="margin-top:14px"><h3>🎬 Видеоурок</h3><p class="meta" style="margin:4px 0 8px">Вставьте ссылку на видео с YouTube, RuTube или VK Видео (или на файл .mp4) — оно появится на сайте плеером.</p><div class="row" style="gap:8px"><input class="fld" id="tvideo" style="margin:0" value="${esc(t.video || '')}" placeholder="https://rutube.ru/video/…" aria-label="Ссылка на видео"><button class="btn" id="tsavevid">Сохранить</button></div><p id="tmsg" class="meta" style="min-height:1.2em"></p>${t.video ? `${t.embed ? '' : '<p class="meta">Этот сайт нельзя показать плеером — ученики откроют видео по ссылке.</p>'}${videoPlayer(t)}<p style="margin-top:10px"><button class="btn alt" id="tdelvid">Убрать видео</button></p>` : ''}</div>`
     : '';
-  theorySection.innerHTML = `<div class="row" style="justify-content:flex-start;gap:10px;flex-wrap:wrap"><button class="btn alt" data-topics-back>← Все темы</button><span class="tag">${esc(lessonCls)}</span></div>
+  theorySection.innerHTML = `<div class="row" style="justify-content:flex-start;gap:10px;flex-wrap:wrap"><button class="btn alt" data-topics-back>← Все темы</button><span class="tag">${esc(lessonCls)}</span>${t.subject ? subjTag(t.subject) : ''}</div>
 <h1 style="margin-top:14px">${esc(t.title)}</h1>
 <div class="tiles">
 <div class="card tile go${topicPane == 'summary' ? ' on' : ''}" data-tpane="summary" role="button" tabindex="0" aria-pressed="${topicPane == 'summary'}"><h3>📘 Конспект</h3><p>${t.summary ? 'Добавлен — нажмите, чтобы изменить' : 'Ещё не добавлен'}</p></div>
@@ -1254,11 +1307,12 @@ function renderTopic(t) {
 
 theorySection.addEventListener('change', e => {
   if (e.target.id == 'theorysel') { lessonCls = e.target.value; topicOpen = null; renderTheory() }
+  if (e.target.id == 'tsubjsel') { teachSubj = e.target.value; topicOpen = null; renderTheory() }
   if (e.target.id == 'tcopyall') theorySection.querySelectorAll('[data-tcopy]').forEach(c => c.checked = e.target.checked);
   if (e.target.matches('[data-tcopy]')) { const all = theorySection.querySelectorAll('[data-tcopy]'); document.getElementById('tcopyall').checked = [...all].every(c => c.checked) }
 });
 theorySection.addEventListener('keydown', e => {
-  const t = e.target.closest('[data-topic],[data-tpane]');
+  const t = e.target.closest('[data-topic],[data-tpane],[data-tsubj]');
   if (t && (e.key == 'Enter' || e.key == ' ')) { e.preventDefault(); t.click() }
   if (e.target.id == 'tnew' && e.key == 'Enter') document.getElementById('tadd').click();
 });
@@ -1266,6 +1320,9 @@ theorySection.addEventListener('click', async e => {
   if (!cur) return;
   if (cur.r != 'teacher') {  // ученик: выбор темы и островка, без редактирования
     if (e.target.closest('[data-topics-back]')) { topicOpen = null; topicPane = ''; return renderTheory() }
+    const ts = e.target.closest('[data-tsubj]');
+    if (ts) { stTheorySubj = ts.dataset.tsubj; return renderTheory() }
+    if (e.target.closest('[data-tsubjback]')) { stTheorySubj = null; return renderTheory() }
     const op = e.target.closest('[data-topic]');
     if (op) { topicOpen = +op.dataset.topic; topicPane = ''; return renderTheory() }
     const pn = e.target.closest('[data-tpane]');
@@ -1283,7 +1340,7 @@ theorySection.addEventListener('click', async e => {
     return;
   }
   if (e.target.closest('#tadd')) {
-    const r = await api('/api/topics', 'POST', { cls: lessonCls, title: document.getElementById('tnew').value });
+    const r = await api('/api/topics', 'POST', { cls: lessonCls, subject: teachSubj || '', title: document.getElementById('tnew').value });
     if (!r.ok) { document.getElementById('terr').textContent = r.error; return }
     return renderTeacherTheory();
   }
@@ -1666,7 +1723,7 @@ chkSection.addEventListener('click', async e => {
 
 // ---------- Журнал успеваемости (учитель) ----------
 const gbSection = document.getElementById('gradebook');
-let gbCls = '', gbPreset = 'month', gbFrom = '', gbTo = '';
+let gbCls = '', gbPreset = 'month', gbFrom = '', gbTo = '', gbSubj = '';   // gbSubj: '' — все предметы, '__none__' — без предмета
 const isoDay = d => d.toLocaleDateString('sv-SE');
 function gbRange() {
   if (gbPreset == 'custom' && gbFrom && gbTo) return [gbFrom, gbTo];
@@ -1692,16 +1749,16 @@ async function renderGradebook() {
   if (!myClasses.includes(gbCls)) gbCls = curCls && myClasses.includes(curCls) ? curCls : (myClasses[0] || '');
   if (!gbCls) { gbSection.innerHTML = '<h1>Журнал</h1>' + emptyState('👥', 'Сначала добавьте свои классы', 'Классы добавляются в разделе «Ученики».', 'Добавить класс', 'students'); return }
   const [from, to] = gbRange();
-  const q = `cls=${encodeURIComponent(gbCls)}&from=${from}&to=${to}`;
+  const q = `cls=${encodeURIComponent(gbCls)}&from=${from}&to=${to}${gbSubj ? '&subject=' + encodeURIComponent(gbSubj) : ''}`;
   const r = await api('/api/gradebook?' + q);
   const presets = [['week', 'Неделя'], ['month', 'Месяц'], ['quarter', 'Четверть'], ['custom', 'Свой период']];
   let body;
   if (!r.ok) body = `<div class="card"><p style="color:var(--bad)">${esc(r.error)}</p></div>`;
   else if (!r.rows.length) body = emptyState('👥', 'В классе пока нет учеников', 'Журнал заполнится, когда ученики зарегистрируются.', '', '');
   else if (!r.columns.length) body = emptyState('📒', 'За этот период заданий нет', 'Выберите период побольше или выдайте домашнее задание.', '', '');
-  else body = `<p style="color:var(--mute)">Средний результат класса: <b style="color:var(--ink)">${r.class_pct ?? '—'}${r.class_pct == null ? '' : '%'}</b> · заданий и уроков: ${r.columns.length}</p>
+  else body = `<p style="color:var(--mute)">Средний результат класса${gbSubj ? (gbSubj == '__none__' ? ' (без предмета)' : ' по предмету «' + esc(gbSubj) + '»') : ''}: <b style="color:var(--ink)">${r.class_pct ?? '—'}${r.class_pct == null ? '' : '%'}</b> · заданий и уроков: ${r.columns.length}</p>
 <div class="gb-wrap" tabindex="0" aria-label="Таблица журнала, прокручивается вбок"><table class="gb">
-<thead><tr><th scope="col" class="gb-name">Ученик</th>${r.columns.map(c => `<th scope="col"><span class="gb-kind">${c.kind == 'hw' ? '📚 ДЗ' + (c.subject ? ' · ' + esc(c.subject) : '') : '📖 Урок'}${c.personal ? ' · личное' : ''}</span><span class="gb-title">${esc(c.title)}</span><span class="gb-date">${fmtD(c.day)}</span></th>`).join('')}<th scope="col">Итого</th></tr></thead>
+<thead><tr><th scope="col" class="gb-name">Ученик</th>${r.columns.map(c => `<th scope="col"><span class="gb-kind">${c.kind == 'hw' ? '📚 ДЗ' : '📖 Урок'}${!gbSubj && c.subject ? ' · ' + esc(c.subject) : ''}${c.personal ? ' · личное' : ''}</span><span class="gb-title">${esc(c.title)}</span><span class="gb-date">${fmtD(c.day)}</span></th>`).join('')}<th scope="col">Итого</th></tr></thead>
 <tbody>${r.rows.map(row => `<tr><th scope="row" class="gb-name">${esc(row.student)}</th>${row.cells.map((c, i) => gbCell(c, r.columns[i])).join('')}<td class="${gbClass(row.total_pct)} gb-total"><b>${row.total_pct ?? '—'}${row.total_pct == null ? '' : '%'}</b></td></tr>`).join('')}</tbody>
 <tfoot><tr><th scope="row" class="gb-name">Среднее</th>${r.averages.map(a => `<td><b>${a ?? '—'}${a == null ? '' : '%'}</b></td>`).join('')}<td><b>${r.class_pct ?? '—'}${r.class_pct == null ? '' : '%'}</b></td></tr></tfoot>
 </table></div>
@@ -1710,6 +1767,7 @@ async function renderGradebook() {
   gbSection.innerHTML = `<h1>Журнал</h1>
 <div class="card" style="margin-bottom:14px"><div class="gb-controls">
 <label>Класс <select class="fld" id="gbcls">${myClasses.map(c => `<option${c == gbCls ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
+${r.ok && (r.subjects.length > 1 || gbSubj) ? `<label>Предмет <select class="fld" id="gbsubj"><option value="">Все предметы</option>${r.subjects.map(x => `<option value="${esc(x)}"${x == gbSubj ? ' selected' : ''}>${x == '__none__' ? 'Без предмета' : esc(x)}</option>`).join('')}</select></label>` : ''}
 <div class="sw" role="group" aria-label="Период">${presets.map(([k, n]) => `<button class="btn ${gbPreset == k ? '' : 'alt'}" data-gbp="${k}" aria-pressed="${gbPreset == k}">${n}</button>`).join('')}</div>
 ${gbPreset == 'custom' ? `<div class="gb-dates"><label>С <input type="date" class="fld" id="gbfrom" value="${from}"></label><label>по <input type="date" class="fld" id="gbto" value="${to}"></label></div>` : `<span class="meta">${fmtD(from)} — ${fmtD(to)}</span>`}
 ${r.ok && r.columns.length && r.rows.length ? `<a class="btn" href="/api/gradebook.xlsx?${q}" download>⬇ Скачать в Excel</a>` : ''}
@@ -1723,7 +1781,8 @@ gbSection.addEventListener('click', e => {
   renderGradebook();
 });
 gbSection.addEventListener('change', e => {
-  if (e.target.id == 'gbcls') { gbCls = e.target.value; renderGradebook() }
+  if (e.target.id == 'gbcls') { gbCls = e.target.value; gbSubj = ''; renderGradebook() }
+  if (e.target.id == 'gbsubj') { gbSubj = e.target.value; renderGradebook() }
   if (e.target.id == 'gbfrom' || e.target.id == 'gbto') {
     gbFrom = document.getElementById('gbfrom').value; gbTo = document.getElementById('gbto').value;
     if (gbFrom && gbTo) renderGradebook();

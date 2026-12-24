@@ -18,6 +18,7 @@
 
 import io
 import json
+import re
 from datetime import date, datetime, timedelta
 
 import accounts
@@ -43,10 +44,14 @@ def _period(date_from, date_to):
     return d1, d2
 
 
-def build(teacher_row, cls, date_from=None, date_to=None):
+NO_SUBJECT = "__none__"   # фильтр «Без предмета»: ДЗ и уроки, выданные до появления предметов
+
+
+def build(teacher_row, cls, date_from=None, date_to=None, subject=None):
+    """subject: пусто — все предметы, NO_SUBJECT — без предмета, иначе — один предмет."""
     if not accounts.teaches(teacher_row["id"], cls or ""):
         raise AccountError("Этот класс не закреплён за вами.")
-    return _compute(accounts.normalize_class(cls), *_period(date_from, date_to))
+    return _compute(accounts.normalize_class(cls), *_period(date_from, date_to), subject=subject or None)
 
 
 def for_student(student_row, date_from=None, date_to=None):
@@ -60,24 +65,29 @@ def for_student(student_row, date_from=None, date_to=None):
     return {"total_pct": row["total_pct"], "items": items}
 
 
-def _compute(cls, d1, d2):
+def _compute(cls, d1, d2, subject=None):
     today = datetime.now(MOSCOW).date()
     in_period = lambda day: d1.isoformat() <= day <= d2.isoformat()
+    wanted = (lambda s: True) if subject is None else (lambda s: (s or "") == ("" if subject == NO_SUBJECT else subject))
 
     with connect() as conn:
         students = conn.execute("SELECT id, surname, name FROM users WHERE role = ? AND cls = ?", (STUDENT, cls)).fetchall()
         students = sorted(students, key=lambda s: (s["surname"].lower(), s["name"].lower()))
-        hws = [h for h in conn.execute("SELECT * FROM homework WHERE cls = ?", (cls,))
-               if in_period(h["due"] or h["created"][:10])]
-        lessons_ = [l for l in conn.execute("SELECT * FROM lessons WHERE cls = ?", (cls,))
-                    if in_period(l["day"] or l["created"][:10])]
+        all_hw = conn.execute("SELECT * FROM homework WHERE cls = ?", (cls,)).fetchall()
+        all_lessons = conn.execute("SELECT * FROM lessons WHERE cls = ?", (cls,)).fetchall()
+        # какие предметы вообще есть в классе — для выбора в журнале
+        present = {r["subject"] or "" for r in list(all_hw) + list(all_lessons)}
+        subjects = sorted(s for s in present if s) + ([NO_SUBJECT] if "" in present else [])
+        hws = [h for h in all_hw if in_period(h["due"] or h["created"][:10]) and wanted(h["subject"])]
+        lessons_ = [l for l in all_lessons if in_period(l["day"] or l["created"][:10]) and wanted(l["subject"])]
 
         columns = []
         for h in hws:
             columns.append({"kind": "hw", "id": h["id"], "title": h["title"], "subject": h["subject"] or "", "day": h["due"] or h["created"][:10],
                             "due": h["due"], "personal": bool(h["student_id"]), "tasks": len(json.loads(h["tasks"]))})
         for l in lessons_:
-            columns.append({"kind": "lesson", "id": l["id"], "title": l["title"], "day": l["day"] or l["created"][:10]})
+            columns.append({"kind": "lesson", "id": l["id"], "title": l["title"], "subject": l["subject"] or "",
+                            "day": l["day"] or l["created"][:10]})
         columns.sort(key=lambda c: (c["day"], c["kind"], c["id"]))
 
         solved = {}
@@ -133,7 +143,8 @@ def _compute(cls, d1, d2):
         vals = [r["cells"][i]["pct"] for r in rows if r["cells"][i] is not None]
         averages.append(round(sum(vals) / len(vals)) if vals else None)
     totals = [r["total_pct"] for r in rows if r["total_pct"] is not None]
-    return {"cls": cls, "from": d1.isoformat(), "to": d2.isoformat(), "columns": columns, "rows": rows,
+    return {"cls": cls, "from": d1.isoformat(), "to": d2.isoformat(), "subject": subject or "", "subjects": subjects,
+            "columns": columns, "rows": rows,
             "averages": averages, "class_pct": round(sum(totals) / len(totals)) if totals else None}
 
 
@@ -143,13 +154,14 @@ def _fmt(d):
     return date.fromisoformat(d).strftime("%d.%m.%Y")
 
 
-def xlsx(teacher_row, cls, date_from=None, date_to=None):
+def xlsx(teacher_row, cls, date_from=None, date_to=None, subject=None):
     """Журнал в формате Excel. Возвращает (байты файла, имя файла)."""
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
     from openpyxl.utils import get_column_letter
 
-    data = build(teacher_row, cls, date_from, date_to)
+    data = build(teacher_row, cls, date_from, date_to, subject)
+    subj_title = "" if not data["subject"] else ("без предмета" if data["subject"] == NO_SUBJECT else data["subject"])
     wb = Workbook()
     ws = wb.active
     ws.title = "Журнал"
@@ -162,7 +174,7 @@ def xlsx(teacher_row, cls, date_from=None, date_to=None):
     center = Alignment(horizontal="center", vertical="center", wrap_text=True)
     bold = Font(bold=True)
 
-    ws["A1"] = f"Журнал успеваемости — {data['cls']}"
+    ws["A1"] = f"Журнал успеваемости — {data['cls']}" + (f", {subj_title}" if subj_title else ", все предметы")
     ws["A1"].font = Font(bold=True, size=14)
     ws["A2"] = f"Период: {_fmt(data['from'])} — {_fmt(data['to'])}"
     ws["A3"] = f"Учитель: {teacher}. Выгружено {datetime.now(MOSCOW).strftime('%d.%m.%Y %H:%M')}"
@@ -173,7 +185,8 @@ def xlsx(teacher_row, cls, date_from=None, date_to=None):
     for i, c in enumerate(cols, start=2):
         kind = "ДЗ" if c["kind"] == "hw" else "Урок"
         extra = " (личное)" if c.get("personal") else ""
-        ws.cell(head, i, f"{kind}{extra}: {c['title']}\n{_fmt(c['day'])}")
+        subj = f" ({c['subject']})" if not data["subject"] and c.get("subject") else ""
+        ws.cell(head, i, f"{kind}{extra}{subj}: {c['title']}\n{_fmt(c['day'])}")
     last = len(cols) + 2
     ws.cell(head, last, "Итого")
     for col in range(1, last + 1):
@@ -242,5 +255,6 @@ def xlsx(teacher_row, cls, date_from=None, date_to=None):
 
     buf = io.BytesIO()
     wb.save(buf)
-    name = f"Журнал_{data['cls']}_{data['from']}_{data['to']}.xlsx"
+    safe = re.sub(r"[^\w-]+", "_", subj_title).strip("_") if subj_title else ""
+    name = f"Журнал_{data['cls']}{'_' + safe if safe else ''}_{data['from']}_{data['to']}.xlsx"
     return buf.getvalue(), name

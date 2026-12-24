@@ -83,7 +83,7 @@ def _clean_video(video):
 
 
 def _item(row):
-    return {"id": row["id"], "title": row["title"], "position": row["position"],
+    return {"id": row["id"], "title": row["title"], "position": row["position"], "subject": row["subject"] or "",
             "summary": row["summary"] or "", "video": row["video"], "embed": embed(row["video"])}
 
 
@@ -106,24 +106,27 @@ def list_for(user, cls=None):
     elif not accounts.teaches(user["id"], cls or ""):
         raise AccountError("Этот класс не закреплён за вами.")
     with connect() as conn:
-        rows = conn.execute("SELECT * FROM topics WHERE cls = ? ORDER BY position, id",
+        rows = conn.execute("SELECT * FROM topics WHERE cls = ? ORDER BY COALESCE(subject, ''), position, id",
                             (accounts.normalize_class(cls),)).fetchall()
     return [_item(r) for r in rows]
 
 
-def create(teacher_row, cls, title):
+def create(teacher_row, cls, title, subject=None):
     if not accounts.teaches(teacher_row["id"], cls or ""):
         raise AccountError("Этот класс не закреплён за вами.")
     title = (title or "").strip()[:200]
     if not title:
         raise AccountError("Напишите название темы.")
     cls = accounts.normalize_class(cls)
+    subject = accounts.pick_subject(teacher_row["id"], subject)
     with connect() as conn:
-        count, last = conn.execute("SELECT COUNT(*), COALESCE(MAX(position), 0) FROM topics WHERE cls = ?", (cls,)).fetchone()
+        count = conn.execute("SELECT COUNT(*) FROM topics WHERE cls = ?", (cls,)).fetchone()[0]
+        last = conn.execute("SELECT COALESCE(MAX(position), 0) FROM topics WHERE cls = ? AND COALESCE(subject, '') = ?",
+                            (cls, subject or "")).fetchone()[0]
         if count >= MAX_TOPICS:
             raise AccountError(f"В классе не больше {MAX_TOPICS} тем.")
-        cur = conn.execute("INSERT INTO topics (cls, title, position, created_by, created) VALUES (?, ?, ?, ?, ?)",
-                           (cls, title, last + 1, teacher_row["id"], datetime.now().isoformat(timespec="seconds")))
+        cur = conn.execute("INSERT INTO topics (cls, title, position, created_by, created, subject) VALUES (?, ?, ?, ?, ?, ?)",
+                           (cls, title, last + 1, teacher_row["id"], datetime.now().isoformat(timespec="seconds"), subject))
         return cur.lastrowid
 
 
@@ -152,8 +155,9 @@ def move(teacher_row, topic_id, direction):
     row = _own(teacher_row, topic_id)
     op, order = ("<", "DESC") if direction < 0 else (">", "ASC")
     with connect() as conn:
-        other = conn.execute(f"SELECT id, position FROM topics WHERE cls = ? AND position {op} ? ORDER BY position {order} LIMIT 1",
-                             (row["cls"], row["position"])).fetchone()
+        other = conn.execute(f"SELECT id, position FROM topics WHERE cls = ? AND COALESCE(subject, '') = ? AND position {op} ? "
+                             f"ORDER BY position {order} LIMIT 1",
+                             (row["cls"], row["subject"] or "", row["position"])).fetchone()
         if other:
             conn.execute("UPDATE topics SET position = ? WHERE id = ?", (other["position"], row["id"]))
             conn.execute("UPDATE topics SET position = ? WHERE id = ?", (row["position"], other["id"]))
@@ -180,17 +184,23 @@ def copy(teacher_row, from_cls, to_cls, ids=None):
         if ids:
             wanted = {int(i) for i in ids}
             rows = [r for r in rows if r["id"] in wanted]
-        existing = {r["title"].strip().lower() for r in conn.execute("SELECT title FROM topics WHERE cls = ?", (to_cls,))}
-        count, last = conn.execute("SELECT COUNT(*), COALESCE(MAX(position), 0) FROM topics WHERE cls = ?", (to_cls,)).fetchone()
+        # повтор — та же тема того же предмета; программа каждого предмета идёт своим порядком
+        existing = {((r["subject"] or ""), r["title"].strip().lower())
+                    for r in conn.execute("SELECT title, subject FROM topics WHERE cls = ?", (to_cls,))}
+        count = conn.execute("SELECT COUNT(*) FROM topics WHERE cls = ?", (to_cls,)).fetchone()[0]
+        last = {(r[0] or ""): r[1] for r in conn.execute(
+            "SELECT subject, MAX(position) FROM topics WHERE cls = ? GROUP BY COALESCE(subject, '')", (to_cls,))}
         copied = skipped = 0
         for r in rows:
-            if r["title"].strip().lower() in existing:
+            subj = r["subject"] or ""
+            if (subj, r["title"].strip().lower()) in existing:
                 skipped += 1
                 continue
             if count + copied >= MAX_TOPICS:
                 raise AccountError(f"В классе не больше {MAX_TOPICS} тем.")
-            last += 1
-            conn.execute("INSERT INTO topics (cls, title, position, summary, video, created_by, created) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                         (to_cls, r["title"], last, r["summary"], r["video"], teacher_row["id"], datetime.now().isoformat(timespec="seconds")))
+            last[subj] = last.get(subj, 0) + 1
+            conn.execute("INSERT INTO topics (cls, title, position, summary, video, created_by, created, subject) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                         (to_cls, r["title"], last[subj], r["summary"], r["video"], teacher_row["id"],
+                          datetime.now().isoformat(timespec="seconds"), r["subject"]))
             copied += 1
     return copied, skipped

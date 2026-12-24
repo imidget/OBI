@@ -329,6 +329,9 @@ def _upgrade(conn):
     hw_columns = {row[1] for row in conn.execute("PRAGMA table_info(homework)")}
     if "subject" not in hw_columns:      # предмет домашнего задания
         conn.execute("ALTER TABLE homework ADD COLUMN subject TEXT")
+    for table in ("lessons", "topics"):  # предмет урока и темы теории
+        if "subject" not in {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN subject TEXT")
     sub_columns = {row[1] for row in conn.execute("PRAGMA table_info(submissions)")}
     if "photos" not in sub_columns:  # фото решения к развёрнутому ответу (JSON-список имён)
         conn.execute("ALTER TABLE submissions ADD COLUMN photos TEXT")

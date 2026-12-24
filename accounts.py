@@ -386,14 +386,18 @@ def add_homework(teacher_id, data):
 
 
 def _homework_subject(teacher_id, wanted):
-    """Предмет ДЗ — один из предметов учителя. Если предмет у учителя один, он подставляется сам."""
+    return pick_subject(teacher_id, wanted)
+
+
+def pick_subject(teacher_id, wanted):
+    """Предмет ДЗ, урока или темы — один из предметов учителя. Если предмет у учителя один, он подставляется сам."""
     mine = subjects_of(get_user(teacher_id))
     if not mine:
         return clean_subject(wanted)  # старый аккаунт без предметов — как указано (или без предмета)
     if not wanted:
         if len(mine) == 1:
             return mine[0]
-        raise AccountError("Выберите предмет задания.")
+        raise AccountError("Выберите предмет.")
     s = clean_subject(wanted)
     match = next((m for m in mine if m.lower() == (s or "").lower()), None)
     if match is None:

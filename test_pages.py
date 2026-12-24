@@ -81,10 +81,12 @@ ilya_row = accounts.get_user(ilya["id"])
 accounts.submit_text(ilya_row, hw_ids["Дроби"], 2, "Сложили две половинки")
 accounts.submit_text(accounts.get_user(oleg["id"]), hw_ids["Дроби"], 2, "Половина и половина — целое")
 teacher_row = accounts.get_user(t["id"])
-lessons.create(teacher_row, {"cls": "9А", "title": "Проценты", "day": today.isoformat(), "questions": [
+lessons.create(teacher_row, {"cls": "9А", "subject": "Алгебра", "title": "Проценты", "day": today.isoformat(), "questions": [
     {"type": "choice", "q": "50% от 80?", "options": ["20", "40"], "correct": 1},
     {"type": "number", "q": "10% от 50", "a": "5"}, {"type": "text", "q": "Где встречаются проценты?"}]})
-topic = theory.create(teacher_row, "9А", "Степени")
+topic = theory.create(teacher_row, "9А", "Степени", "Алгебра")
+geo = theory.create(teacher_row, "9А", "Треугольники", "Геометрия")
+theory.update(teacher_row, geo, {"summary": "Сумма углов — 180°"})
 theory.update(teacher_row, topic, {"summary": "# Степени\n- $a^2$ — квадрат\n> Правило: $a^m \\cdot a^n = a^{m+n}$"})
 code = parents.new_code(ilya_row)["code"]
 accounts.register("parent", {"surname": "Петрова", "name": "Ольга", "pw": PW_P, "code": code})
@@ -166,18 +168,28 @@ def student_flows(page, where, errors):
     if page.locator("[data-deadline]").count():
         page.locator("[data-deadline]").first.click(); settle(page)
         check(f"ученик, {where}: с главной дедлайн открывает задание", page.locator("[data-hwcard]").count() == 1)
-    # Урок
+    # Урок: предмет → урок
     open_section(page, "lesson")
+    check(f"ученик, {where}: в «Уроке» сначала предметы", page.locator("[data-lsubj]").count() == 1)
+    page.locator("[data-lsubj]").first.click(); settle(page)
     page.locator("#lesson [data-open-lesson]").first.click(); settle(page)
     check(f"ученик, {where}: урок открывается", page.locator("#lquiz").count() == 1)
     if page.locator("[data-lopt]").count():
         page.locator("[data-lopt]").nth(1).click(); settle(page)
         check(f"ученик, {where}: ответ на урок принят", "Верно" in page.locator("#lquiz").inner_text())
-    # Теория
+    check(f"ученик, {where}: «← Все уроки» возвращает к урокам предмета", page.locator("[data-lessons-back]").count() == 1)
+    page.click("[data-lessons-back]"); settle(page)
+    check(f"ученик, {where}: после «← Все уроки» — список уроков", page.locator("#lesson [data-open-lesson]").count() == 1)
+    # Теория: предмет → тема → конспект
     open_section(page, "theory")
+    check(f"ученик, {where}: в «Теории» сначала предметы", page.locator("[data-tsubj]").count() == 2)
+    page.click("[data-tsubj='Алгебра']"); settle(page)
+    check(f"ученик, {where}: темы только этого предмета", page.locator("#theory [data-topic]").count() == 1)
     page.locator("#theory [data-topic]").first.click(); settle(page)
     page.click("[data-tpane=summary]"); settle(page)
     check(f"ученик, {where}: конспект с формулами", page.locator("#theory .note math").count() >= 1)
+    page.click("[data-topics-back]"); settle(page)
+    check(f"ученик, {where}: «← Все темы» возвращает к темам предмета", page.locator("#theory [data-topic]").count() == 1)
     # Чат
     open_section(page, "chat")
     check(f"ученик, {where}: в чате выбор учителя", page.locator("[data-chatteacher]").count() == 1)
@@ -209,20 +221,35 @@ def teacher_flows(page, where, errors):
     open_section(page, "homework")
     check(f"учитель, {where}: в ДЗ форма и продление срока, без старых заданий",
           page.locator("#hwadd").is_visible() and page.locator("#exbtn").count() == 1 and page.locator("#hwlist [data-hwcard]").count() == 0)
-    # Урок в реальном времени
+    # Урок: свой предмет
     open_section(page, "lesson")
+    check(f"учитель, {where}: в «Уроке» выбор предмета", page.locator("#lsubjsel option").count() == 2)
+    page.select_option("#lsubjsel", "Геометрия"); settle(page)
+    check(f"учитель, {where}: у геометрии своих уроков нет", page.locator("#lesson [data-open-lesson]").count() == 0)
+    page.select_option("#lsubjsel", "Алгебра"); settle(page)
     page.locator("#lesson [data-open-lesson]").first.click(); settle(page)
     page.click("[data-live]"); settle(page, 600)
     check(f"учитель, {where}: урок в реальном времени", page.locator(".live-task").count() == 3)
     page.click("[data-live-exit]"); settle(page)
-    # Теория: тема → конспект
+    # Теория: предмет → тема → конспект
     open_section(page, "theory")
+    check(f"учитель, {where}: в «Теории» выбор предмета и темы этого предмета", page.locator("#tsubjsel option").count() == 2
+          and page.locator("#theory [data-topic]").count() == 1)
     page.locator("#theory [data-topic]").first.click(); settle(page)
     page.click("[data-tpane=summary]"); settle(page)
     check(f"учитель, {where}: редактор конспекта с панелями", page.locator("#theory .fmtbar").count() == 1 and page.locator("#theory .mathbar").count() == 2)
     # Журнал
     open_section(page, "gradebook")
     check(f"учитель, {where}: журнал — таблица", page.locator(".gb tbody tr").count() == 2)
+    check(f"учитель, {where}: в журнале выбор предмета", page.locator("#gbsubj option").count() == 3)
+    page.select_option("#gbsubj", "Геометрия"); settle(page)  # за прошедший месяц по геометрии ничего не было
+    check(f"учитель, {where}: журнал по предмету без заданий — понятная пустая страница", page.locator(".gb").count() == 0
+          and "заданий нет" in page.inner_text("#gradebook"))
+    page.select_option("#gbsubj", "Алгебра"); settle(page)
+    check(f"учитель, {where}: журнал по алгебре — урок алгебры", page.locator(".gb thead th").count() == 3)
+    check(f"учитель, {where}: Excel выгружается по выбранному предмету",
+          "subject=" in (page.get_attribute("a[download]", "href") or ""))
+    page.select_option("#gbsubj", ""); settle(page)
     check(f"учитель, {where}: цепочки без ошибок", len(errors) == before, errors[before:])
 
 

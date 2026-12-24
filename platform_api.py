@@ -742,7 +742,7 @@ def topics_create(user):
     import theory
     data = request.get_json(silent=True) or {}
     try:
-        return jsonify({"ok": True, "id": theory.create(user, str(data.get("cls", "")), str(data.get("title", "")))})
+        return jsonify({"ok": True, "id": theory.create(user, str(data.get("cls", "")), str(data.get("title", "")), data.get("subject"))})
     except AccountError as e:
         return error(str(e))
 
@@ -887,7 +887,7 @@ def gradebook_view(user):
     import gradebook
     a = request.args
     try:
-        return jsonify({"ok": True, **gradebook.build(user, a.get("cls", ""), a.get("from"), a.get("to"))})
+        return jsonify({"ok": True, **gradebook.build(user, a.get("cls", ""), a.get("from"), a.get("to"), a.get("subject"))})
     except AccountError as e:
         return error(str(e))
 
@@ -901,7 +901,7 @@ def gradebook_excel(user):
     if ratelimit.hit(f"xlsx:{user['id']}", 30, 3600):
         return error("Слишком много выгрузок. Попробуйте через час.", 429)
     try:
-        content, name = gradebook.xlsx(user, a.get("cls", ""), a.get("from"), a.get("to"))
+        content, name = gradebook.xlsx(user, a.get("cls", ""), a.get("from"), a.get("to"), a.get("subject"))
     except AccountError as e:
         return error(str(e))
     response = send_file(io.BytesIO(content), as_attachment=True, download_name=name,

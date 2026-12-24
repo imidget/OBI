@@ -115,4 +115,33 @@ check("шапка закреплена", ws.freeze_panes == "B6")
 check("ученик Excel не скачает", ilya.get("/api/gradebook.xlsx?cls=10А").status_code == 403)
 check("чужой учитель Excel не скачает", other.get("/api/gradebook.xlsx?cls=10А").status_code == 400)
 
+# ---------- Журнал по предмету ----------
+phys = client("10.6.0.9")
+phys.post("/api/register", json={"role": "teacher", "subjects": "Физика", "surname": "Орлов", "name": "Пётр", "pw": "z" * 12, "code": "code-1"})
+phys.post("/api/classes", json={"cls": "10А"})
+phys.post("/api/homework", json={"cls": "10А", "title": "Сила тока", "due": D(2), "tasks": T4[:2]})
+with connect() as conn:
+    conn.execute("UPDATE homework SET subject = NULL WHERE title = 'Без заданий'")  # как будто выдано до предметов
+rng = f"&from={D(-30)}&to={D(30)}"
+g = teacher.get(f"/api/gradebook?cls=10А{rng}").get_json()
+check("предметы класса для выбора", g["subjects"] == ["Математика", "Физика", "__none__"], g["subjects"])
+check("без фильтра — все предметы", {"Сила тока", "Дроби"} <= {c["title"] for c in g["columns"]} and g["subject"] == "")
+g = teacher.get(f"/api/gradebook?cls=10А&subject=Физика{rng}").get_json()
+check("только физика", [c["title"] for c in g["columns"]] == ["Сила тока"] and g["subject"] == "Физика", g["columns"])
+check("итог ученика считается по выбранному предмету", g["rows"][1]["total_pct"] == 0, g["rows"])
+g = teacher.get(f"/api/gradebook?cls=10А&subject=Математика{rng}").get_json()
+check("только математика, без физики и без «без предмета»", "Сила тока" not in [c["title"] for c in g["columns"]] and "Без заданий" not in [c["title"] for c in g["columns"]])
+g = teacher.get(f"/api/gradebook?cls=10А&subject=__none__{rng}").get_json()
+check("«без предмета» — старые задания", [c["title"] for c in g["columns"]] == ["Без заданий"], g["columns"])
+r = teacher.get(f"/api/gradebook.xlsx?cls=10А&subject=Физика{rng}")
+wb2 = load_workbook(io.BytesIO(r.data))
+from urllib.parse import unquote  # noqa: E402
+check("Excel по предмету: в заголовке и имени файла", "Физика" in wb2.active["A1"].value
+      and "Физика" in unquote(r.headers["Content-Disposition"]), (wb2.active["A1"].value, r.headers["Content-Disposition"]))
+check("Excel по предмету: только его задания", wb2.active.cell(5, 2).value.startswith("ДЗ: Сила тока"), wb2.active.cell(5, 2).value)
+r = teacher.get(f"/api/gradebook.xlsx?cls=10А{rng}")
+ws3 = load_workbook(io.BytesIO(r.data)).active
+heads = [ws3.cell(5, i).value or "" for i in range(2, 12)]
+check("Excel по всем предметам: предмет в шапке столбца", any("(Физика)" in h for h in heads) and "все предметы" in ws3["A1"].value, heads)
+
 print(f"\nИтого: {passed} PASS, {failed} FAIL")

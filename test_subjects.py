@@ -78,4 +78,41 @@ r = old.post("/api/profile/subjects", json={"subjects": ["Физика", "аст
 check("учитель указал предметы в профиле", r["ok"] and r["subjects"] == ["Физика", "Астрономия"], r)
 check("теперь у ДЗ нужно выбрать из своих", old.post("/api/homework", json={**HW, "title": "y", "subject": "Физика"}).get_json()["ok"])
 
+# ---------- Уроки и теория по предметам ----------
+L = {"cls": "9А", "title": "Урок", "questions": [{"type": "number", "q": "1+1", "a": "2"}]}
+check("урок: у учителя с одним предметом — подставляется сам", one.post("/api/lessons", json=L).get_json()["ok"])
+r = multi.post("/api/lessons", json=L).get_json()
+check("урок: несколько предметов — нужно выбрать", not r["ok"] and "предмет" in r["error"], r)
+lid = multi.post("/api/lessons", json={**L, "title": "Треугольники", "subject": "Геометрия"}).get_json()["id"]
+check("урок: чужой предмет — нельзя", multi.post("/api/lessons", json={**L, "subject": "Химия"}).status_code == 400)
+ls = {l["title"]: l for l in student.get("/api/lessons").get_json()["lessons"]}
+check("ученик видит предмет урока", ls["Урок"]["subject"] == "Алгебра" and ls["Треугольники"]["subject"] == "Геометрия", ls)
+check("в уроке целиком тоже есть предмет", student.get(f"/api/lessons/{lid}").get_json()["lesson"]["subject"] == "Геометрия")
+multi.post("/api/classes", json={"cls": "9Б"})
+new = multi.post(f"/api/lessons/{lid}/copy", json={"cls": "9Б"}).get_json()["id"]
+check("копия урока сохраняет предмет", multi.get(f"/api/lessons/{new}").get_json()["lesson"]["subject"] == "Геометрия")
+
+r = multi.post("/api/topics", json={"cls": "9А", "title": "Дроби"}).get_json()
+check("тема: несколько предметов — нужно выбрать", not r["ok"], r)
+a1 = multi.post("/api/topics", json={"cls": "9А", "title": "Дроби", "subject": "Алгебра"}).get_json()["id"]
+g1 = multi.post("/api/topics", json={"cls": "9А", "title": "Углы", "subject": "Геометрия"}).get_json()["id"]
+a2 = multi.post("/api/topics", json={"cls": "9А", "title": "Степени", "subject": "Алгебра"}).get_json()["id"]
+tp = {t["id"]: t for t in multi.get("/api/topics?cls=9А").get_json()["topics"]}
+check("у каждого предмета своя нумерация тем", tp[a1]["position"] == 1 and tp[a2]["position"] == 2 and tp[g1]["position"] == 1, tp)
+multi.post(f"/api/topics/{g1}/move", json={"dir": "down"})
+tp = {t["id"]: t for t in multi.get("/api/topics?cls=9А").get_json()["topics"]}
+check("тема двигается только внутри своего предмета", tp[g1]["position"] == 1 and tp[a1]["position"] == 1)
+multi.post(f"/api/topics/{a2}/move", json={"dir": "up"})
+tp = {t["id"]: t for t in multi.get("/api/topics?cls=9А").get_json()["topics"]}
+check("внутри предмета порядок меняется", tp[a2]["position"] == 1 and tp[a1]["position"] == 2)
+st = [t["subject"] for t in student.get("/api/topics").get_json()["topics"]]
+check("ученик видит предмет темы", set(st) == {"Алгебра", "Геометрия"}, st)
+r = multi.post("/api/topics/copy", json={"from_cls": "9А", "to_cls": "9Б"}).get_json()
+t9b = multi.get("/api/topics?cls=9Б").get_json()["topics"]
+check("копия тем сохраняет предметы и порядок", r["copied"] == 3 and [(t["subject"], t["title"]) for t in t9b]
+      == [("Алгебра", "Степени"), ("Алгебра", "Дроби"), ("Геометрия", "Углы")], t9b)
+multi.post("/api/topics", json={"cls": "9Б", "title": "Новая", "subject": "Геометрия"})
+r = multi.post("/api/topics/copy", json={"from_cls": "9А", "to_cls": "9Б"}).get_json()
+check("повтор той же темы того же предмета пропускается", r["copied"] == 0 and r["skipped"] == 3, r)
+
 print(f"\nИтого: {passed} PASS, {failed} FAIL")
