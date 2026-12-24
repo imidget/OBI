@@ -29,8 +29,8 @@ def client(ip):
 
 
 teacher, other_teacher, student, stranger = client("10.3.0.1"), client("10.3.0.2"), client("10.3.0.3"), client("10.3.0.4")
-teacher.post("/api/register", json={"role": "teacher", "surname": "Иванова", "name": "Мария", "patronymic": "Петровна", "pw": "x" * 12, "code": "code-1"})
-other_teacher.post("/api/register", json={"role": "teacher", "surname": "Ли", "name": "Анна", "pw": "y" * 12, "code": "code-1"})
+teacher.post("/api/register", json={"role": "teacher", "subjects": "Математика", "surname": "Иванова", "name": "Мария", "patronymic": "Петровна", "pw": "x" * 12, "code": "code-1"})
+other_teacher.post("/api/register", json={"role": "teacher", "subjects": "Математика", "surname": "Ли", "name": "Анна", "pw": "y" * 12, "code": "code-1"})
 teacher.post("/api/classes", json={"cls": "10А"})
 student.post("/api/register", json={"role": "student", "surname": "Петров", "name": "Илья", "cls": "10А", "pw": "pass123"})
 stranger.post("/api/register", json={"role": "student", "surname": "Чужой", "name": "Ученик", "cls": "9Б", "pw": "pass123"})

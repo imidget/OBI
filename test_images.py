@@ -52,8 +52,8 @@ def upload(c, data, name="pic.jpg", header=True):
 
 
 teacher, other_t, ilya, anya, stranger = (client(f"10.7.0.{i}") for i in range(1, 6))
-teacher.post("/api/register", json={"role": "teacher", "surname": "Иванова", "name": "Мария", "patronymic": "Петровна", "pw": "x" * 12, "code": "code-1"})
-other_t.post("/api/register", json={"role": "teacher", "surname": "Ли", "name": "Анна", "pw": "y" * 12, "code": "code-1"})
+teacher.post("/api/register", json={"role": "teacher", "subjects": "Математика", "surname": "Иванова", "name": "Мария", "patronymic": "Петровна", "pw": "x" * 12, "code": "code-1"})
+other_t.post("/api/register", json={"role": "teacher", "subjects": "Математика", "surname": "Ли", "name": "Анна", "pw": "y" * 12, "code": "code-1"})
 teacher.post("/api/classes", json={"cls": "10А"})
 other_t.post("/api/classes", json={"cls": "9Б"})
 ilya.post("/api/register", json={"role": "student", "surname": "Петров", "name": "Илья", "cls": "10А", "pw": "pass123"})

@@ -74,7 +74,7 @@ def _compute(cls, d1, d2):
 
         columns = []
         for h in hws:
-            columns.append({"kind": "hw", "id": h["id"], "title": h["title"], "day": h["due"] or h["created"][:10],
+            columns.append({"kind": "hw", "id": h["id"], "title": h["title"], "subject": h["subject"] or "", "day": h["due"] or h["created"][:10],
                             "due": h["due"], "personal": bool(h["student_id"]), "tasks": len(json.loads(h["tasks"]))})
         for l in lessons_:
             columns.append({"kind": "lesson", "id": l["id"], "title": l["title"], "day": l["day"] or l["created"][:10]})

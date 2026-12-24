@@ -28,8 +28,8 @@ def client(ip):
 
 
 teacher, other, s9a, s9b = client("10.8.0.1"), client("10.8.0.2"), client("10.8.0.3"), client("10.8.0.4")
-teacher.post("/api/register", json={"role": "teacher", "surname": "Иванова", "name": "Мария", "patronymic": "Петровна", "pw": "x" * 12, "code": "code-1"})
-other.post("/api/register", json={"role": "teacher", "surname": "Ли", "name": "Анна", "pw": "y" * 12, "code": "code-1"})
+teacher.post("/api/register", json={"role": "teacher", "subjects": "Математика", "surname": "Иванова", "name": "Мария", "patronymic": "Петровна", "pw": "x" * 12, "code": "code-1"})
+other.post("/api/register", json={"role": "teacher", "subjects": "Математика", "surname": "Ли", "name": "Анна", "pw": "y" * 12, "code": "code-1"})
 for c in ("9А", "9Б"):
     teacher.post("/api/classes", json={"cls": c})
 other.post("/api/classes", json={"cls": "11В"})

@@ -27,6 +27,8 @@ TESTS = [
     ("Копирование между классами", "test_copy.py"),
     ("Страница для родителей", "test_parents.py"),
     ("Резервные копии", "test_backup.py"),
+    ("Предметы учителя", "test_subjects.py"),
+    ("Раздел «Проверка»", "test_checking.py"),
     ("Бот: 21 кейс (нужен GigaChat)", "run_tests.py"),
 ]
 

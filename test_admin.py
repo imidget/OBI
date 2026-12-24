@@ -47,15 +47,15 @@ admin.post("/admin/invite", data={"action": "new", "csrf": token(admin)})
 new_code = accounts.invite_code()
 check("новый код создан и заменил старый", new_code != "env-code-1" and len(new_code) == 19, new_code)
 try:
-    accounts.register("teacher", {"surname": "Старый", "name": "Код", "pw": "x" * 12, "code": "env-code-1"})
+    accounts.register("teacher", {"subjects": "Математика", "surname": "Старый", "name": "Код", "pw": "x" * 12, "code": "env-code-1"})
     check("старый код больше не подходит", False)
 except accounts.AccountError:
     check("старый код больше не подходит", True)
-t1 = accounts.register("teacher", {"surname": "Иванова", "name": "Мария", "patronymic": "Петровна", "pw": "x" * 12, "code": new_code})
+t1 = accounts.register("teacher", {"subjects": "Математика", "surname": "Иванова", "name": "Мария", "patronymic": "Петровна", "pw": "x" * 12, "code": new_code})
 check("с новым кодом регистрация работает", t1 is not None)
 admin.post("/admin/invite", data={"action": "close", "csrf": token(admin)})
 try:
-    accounts.register("teacher", {"surname": "Новый", "name": "Учитель", "pw": "x" * 12, "code": new_code})
+    accounts.register("teacher", {"subjects": "Математика", "surname": "Новый", "name": "Учитель", "pw": "x" * 12, "code": new_code})
     check("регистрация учителей закрыта", False)
 except accounts.AccountError as e:
     check("регистрация учителей закрыта", "закрыта" in str(e), str(e))

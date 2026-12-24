@@ -111,7 +111,7 @@ def summary(parent_row, child_id):
         pending = {}
         for r in conn.execute("SELECT hw_id FROM submissions WHERE user_id = ? AND status = 'pending'", (cid,)):
             pending[r["hw_id"]] = pending.get(r["hw_id"], 0) + 1
-        teachers = conn.execute("SELECT u.surname, u.name, u.patronymic FROM teacher_classes tc JOIN users u ON u.id = tc.teacher_id "
+        teachers = conn.execute("SELECT u.surname, u.name, u.patronymic, u.subjects FROM teacher_classes tc JOIN users u ON u.id = tc.teacher_id "
                                 "WHERE tc.cls = ?", (cls,)).fetchall()
 
     homework = []
@@ -128,7 +128,7 @@ def summary(parent_row, child_id):
             status = "progress"
         else:
             status = "todo" if total else "read"
-        homework.append({"title": h["title"], "due": h["due"], "extended": h["extended"], "total": total, "done": done,
+        homework.append({"title": h["title"], "subject": h["subject"], "due": h["due"], "extended": h["extended"], "total": total, "done": done,
                          "pending": pending.get(h["id"], 0), "status": status, "personal": h["personal"]})
 
     month = gradebook.for_student(child, (today - timedelta(days=30)).isoformat(), today.isoformat())
@@ -143,5 +143,6 @@ def summary(parent_row, child_id):
         "pts": child["pts"], "place": place, "class_size": len(ranking),
         "month_pct": month["total_pct"], "month_items": month["items"],
         "homework": homework, "lessons": lesson_items, "history": history,
-        "teachers": [accounts.full_name(t) for t in teachers],
+        "teachers": [accounts.full_name(t) + (" — " + ", ".join(accounts.subjects_of(t)) if accounts.subjects_of(t) else "")
+                     for t in teachers],
     }

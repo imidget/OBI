@@ -52,10 +52,11 @@
     <h2 style="margin-top:0">Учителя</h2>
     {% if teachers %}
     <table>
-      <tr><th>ФИО</th><th>Классы</th><th>Зарегистрирован</th><th></th></tr>
+      <tr><th>ФИО</th><th>Предметы</th><th>Классы</th><th>Зарегистрирован</th><th></th></tr>
       {% for t in teachers %}
       <tr>
         <td>{{ t.name }}</td>
+        <td>{{ t.subjects or "—" }}</td>
         <td>{{ t.classes|join(", ") or "—" }}</td>
         <td style="white-space:nowrap">{{ t.created }}</td>
         <td style="text-align:right">

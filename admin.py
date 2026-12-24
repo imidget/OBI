@@ -56,7 +56,8 @@ def teachers():
         result = []
         for r in rows:
             result.append({"id": r["id"], "name": accounts.full_name(r) or r["login"] or "—",
-                           "created": r["created"][:10], "classes": accounts.teacher_classes(r["id"])})
+                           "created": r["created"][:10], "classes": accounts.teacher_classes(r["id"]),
+                           "subjects": ", ".join(accounts.subjects_of(r))})
     return sorted(result, key=lambda t: t["name"].lower())
 
 

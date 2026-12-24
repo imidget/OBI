@@ -132,6 +132,7 @@ def my_teachers(student_row):
                                   "AND from_role = ? AND read = 0", (student_row["id"], t["id"], TEACHER)).fetchone()[0]
             last = _last(conn, student_row["id"], t["id"])
             result.append({"id": t["id"], "name": _teacher_name(t), "full_name": accounts.full_name(t),
+                           "subjects": accounts.subjects_of(t),
                            "unread": unread,
                            "last_text": last["text"][:80] if last else "", "last_time": last["created"] if last else "",
                            "last_mine": bool(last) and last["from_role"] == STUDENT})

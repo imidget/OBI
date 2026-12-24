@@ -1,8 +1,8 @@
 const pages=[["home","Главная"],["lesson","Урок"],["rating","Рейтинг"],["review","Работа над ошибками"],["theory","Теория"],["practice","Практика"],["courses","Дополнительные курсы"],["homework","Домашнее задание"],["chat","Чат с преподавателем"],["motivation","Мотивация"],["gifts","Подарочки"],["favs","Избранное"],["sep"],["settings","Настройки"],["profile","Профиль"]];
 const nav=document.getElementById('nav');
-function buildNav(role){if(role=='parent'){const p=[['home','Мой ребёнок'],['sep'],['settings','Настройки'],['profile','Профиль']];nav.innerHTML='<div class="navtop"><div class="logo">Вектор успеха</div><button class="navclose" data-act="navclose" aria-label="Свернуть меню" title="Свернуть меню">✕</button></div>'+p.map(x=>x[0]=="sep"?'<div class="sep"></div>':`<button data-go="${x[0]}"><span class="ni" aria-hidden="true">${x[0]=='home'?'👨‍👩‍👧':ICONS[x[0]]||''}</span><span class="nl">${x[1]}</span></button>`).join('')+'<div class="sep"></div><button data-act="out"><span class="ni" aria-hidden="true">🚪</span>Выйти</button>';buildTabbar(role);return}const p=pages.filter(x=>!(role=='teacher'&&(x[0]=='motivation'||x[0]=='favs'))).map(x=>x[0]=='chat'&&role=='teacher'?['chat','Чат с учениками']:x);if(role=='teacher')p.splice(1,0,["students","Ученики"],["gradebook","Журнал"]);
+function buildNav(role){if(role=='parent'){const p=[['home','Мой ребёнок'],['sep'],['settings','Настройки'],['profile','Профиль']];nav.innerHTML='<div class="navtop"><div class="logo">Вектор успеха</div><button class="navclose" data-act="navclose" aria-label="Свернуть меню" title="Свернуть меню">✕</button></div>'+p.map(x=>x[0]=="sep"?'<div class="sep"></div>':`<button data-go="${x[0]}"><span class="ni" aria-hidden="true">${x[0]=='home'?'👨‍👩‍👧':ICONS[x[0]]||''}</span><span class="nl">${x[1]}</span></button>`).join('')+'<div class="sep"></div><button data-act="out"><span class="ni" aria-hidden="true">🚪</span>Выйти</button>';buildTabbar(role);return}const p=pages.filter(x=>!(role=='teacher'&&(x[0]=='motivation'||x[0]=='favs'))).map(x=>x[0]=='chat'&&role=='teacher'?['chat','Чат с учениками']:x);if(role=='teacher'){p.splice(1,0,["students","Ученики"],["gradebook","Журнал"]);p.splice(p.findIndex(x=>x[0]=='homework')+1,0,["checking","Проверка"])}
 nav.innerHTML='<div class="navtop"><div class="logo">Вектор успеха</div><button class="navclose" data-act="navclose" aria-label="Свернуть меню" title="Свернуть меню">✕</button></div>'+p.map(x=>x[0]=="sep"?'<div class="sep"></div>':`<button data-go="${x[0]}"><span class="ni" aria-hidden="true">${ICONS[x[0]]||''}</span><span class="nl">${x[1]}</span></button>`).join('')+'<div class="sep"></div><button data-act="out"><span class="ni" aria-hidden="true">🚪</span>Выйти</button>';buildTabbar(role)}
-function go(id){setNav(false);syncTabs(id);document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id==id));nav.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.go==id));scrollTo(0,0);if(cur&&cur.r=='teacher'){if(id=='rating'){rsel.value=curCls;renderRating()}if(id=='homework'){hwsel.value=curCls}}if(id=='homework')renderHW();if(id=='students')renderStudents();if(id=='chat')openChat();if(id=='home'&&cur&&cur.r=='teacher')renderTeacherHome().then(updateUnread);if(id=='home'&&cur&&cur.r=='parent')renderParentHome();if(id=='profile'&&cur&&cur.r=='parent')renderParentProfile();if(id=='gifts')renderGifts();if(id=='lesson')renderLessons();if(id=='settings')renderSettings();if(id=='gradebook')renderGradebook();if(id=='theory'){topicOpen=null;topicPane='';renderTheory()}if(id=='review')renderReview();if(id=='motivation')renderMotivation();if(id=='favs')renderFavs();if(id=='profile'&&cur&&cur.r=='student')renderProfileExtras()}
+function go(id){setNav(false);syncTabs(id);document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id==id));nav.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.go==id));scrollTo(0,0);if(cur&&cur.r=='teacher'){if(id=='rating'){rsel.value=curCls;renderRating()}if(id=='homework'){hwsel.value=curCls}}if(id=='homework'){if(!hwKeep){hwSubj=null;hwOpenId=null}hwKeep=false;renderHW()}if(id=='students')renderStudents();if(id=='chat')openChat();if(id=='home'&&cur&&cur.r=='teacher')renderTeacherHome().then(updateUnread);if(id=='home'&&cur&&cur.r=='parent')renderParentHome();if(id=='profile'&&cur&&cur.r=='parent')renderParentProfile();if(id=='gifts')renderGifts();if(id=='lesson')renderLessons();if(id=='settings')renderSettings();if(id=='gradebook')renderGradebook();if(id=='checking'){chk={subj:null,cls:null,hw:null,student:null};renderChecking()}if(id=='theory'){topicOpen=null;topicPane='';renderTheory()}if(id=='review')renderReview();if(id=='motivation')renderMotivation();if(id=='favs')renderFavs();if(id=='profile'&&cur&&cur.r=='student')renderProfileExtras()}
 document.addEventListener('click',e=>{const t=e.target.closest('[data-go]');if(t)go(t.dataset.go)});
 // Уроки (раньше здесь были три вшитых вопроса) теперь создаёт учитель — см. раздел «Уроки» ниже
 // Банк заданий загружается с сервера (bank.py) после входа:
@@ -269,17 +269,63 @@ const plural = (n, a, b, c) => n % 10 == 1 && n % 100 != 11 ? a : n % 10 >= 2 &&
 // ---------- Форма входа и регистрации ----------
 let role = 'student', mode = 'login';
 // Поля формы: [id, подпись, тип, необязательное?]
+// ---------- Предметы учителя: подсказки при вводе ----------
+// Подсказывает предметы из списка по началу слова; можно вписать и свой. Несколько — через запятую.
+let SUBJECT_LIST = [];
+async function loadSubjectList() {
+  if (SUBJECT_LIST.length) return SUBJECT_LIST;
+  const r = await api('/api/subjects');
+  SUBJECT_LIST = r.ok ? r.subjects : [];
+  return SUBJECT_LIST;
+}
+function attachSubjectHints(input) {
+  if (!input || input.dataset.hintsOn) return;
+  input.dataset.hintsOn = '1';
+  loadSubjectList();
+  const box = document.createElement('div');
+  box.className = 'subj-hints';
+  box.setAttribute('role', 'listbox');
+  box.setAttribute('aria-label', 'Подсказки предметов');
+  input.setAttribute('aria-autocomplete', 'list');
+  input.closest('label') ? input.closest('label').after(box) : input.after(box);
+  const parts = () => input.value.split(',');
+  const show = () => {
+    const ps = parts(), q = ps[ps.length - 1].trim().toLowerCase();
+    const chosen = ps.slice(0, -1).map(x => x.trim().toLowerCase());
+    const list = q ? SUBJECT_LIST.filter(x => !chosen.includes(x.toLowerCase()) && x.toLowerCase().split(/[\s(]+/).some(w => w.startsWith(q))
+      || x.toLowerCase().startsWith(q)).filter(x => x.toLowerCase() != q).slice(0, 6) : [];
+    box.innerHTML = list.map(x => `<button type="button" role="option" data-subj="${esc(x)}">${esc(x)}</button>`).join('')
+      + (q && !SUBJECT_LIST.some(x => x.toLowerCase() == q) ? `<span class="meta">Нет в списке? Просто впишите название своего предмета.</span>` : '');
+  };
+  input.addEventListener('input', show);
+  input.addEventListener('focus', show);
+  input.addEventListener('blur', () => setTimeout(() => { box.innerHTML = '' }, 200));
+  box.addEventListener('mousedown', e => e.preventDefault());
+  box.addEventListener('click', e => {
+    const b = e.target.closest('[data-subj]');
+    if (!b) return;
+    const ps = parts();
+    ps[ps.length - 1] = (ps.length > 1 ? ' ' : '') + b.dataset.subj;
+    input.value = ps.join(',') + ', ';
+    input.focus();
+    show();
+  });
+}
+const subjTag = s => s ? `<span class="tag subj">${esc(s)}</span>` : '';
+
 function fields() {
   if (role === 'student') return [['surname', 'Фамилия', 'text'], ['name', 'Имя', 'text'], ['cls', 'Класс (например, 9Б)', 'text'], ['pw', 'Пароль', 'password']];
   const f = [['surname', 'Фамилия', 'text'], ['name', 'Имя', 'text'], ['patronymic', 'Отчество (если есть)', 'text', true], ['pw', 'Пароль', 'password']];
+  if (mode === 'reg' && role === 'teacher') f.splice(3, 0, ['subjects', 'Предмет, который вы ведёте (если несколько — через запятую)', 'text']);
   if (mode === 'reg') f.push(role === 'parent' ? ['code', 'Код от ребёнка (в его «Профиле» → «Код для родителя»)', 'text'] : ['code', 'Код приглашения для учителя', 'text']);
   return f;
 }
 // Подсказки браузеру для автозаполнения
-const AUTO = { surname: 'family-name', name: 'given-name', patronymic: 'additional-name', cls: 'off', code: 'off' };
+const AUTO = { surname: 'family-name', name: 'given-name', patronymic: 'additional-name', cls: 'off', code: 'off', subjects: 'off' };
 function drawForm() {
   afields.innerHTML = fields().map(f => `<label>${f[1]}<input id="f_${f[0]}" type="${f[2]}" autocomplete="${f[2] == 'password' ? (mode == 'reg' ? 'new-password' : 'current-password') : AUTO[f[0]]}"></label>`).join('');
   aerr.textContent = '';
+  attachSubjectHints(document.getElementById('f_subjects'));
   asub.textContent = mode == 'login' ? 'Войти' : 'Создать аккаунт';
   arole.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.r == role));
   amode.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.m == mode));
@@ -325,7 +371,8 @@ async function enter(user) {
     // Учителя приветствуем по имени и отчеству: «Добрый день, Мария Петровна»
     hello.textContent = 'Добрый день, ' + [user.name, user.patronymic].filter(Boolean).join(' ');
     rsw.hidden = false; hwform.hidden = false;
-    pcard.innerHTML = `<h3 style="margin:0">${esc([user.surname, user.name, user.patronymic].filter(Boolean).join(' '))}</h3><span style="color:var(--mute)">Учитель</span>`;
+    drawTeacherCard(user);
+    fillSubjectSelect();
   } else {
     rsw.hidden = true; hwform.hidden = true;
     await loadFavs();
@@ -488,7 +535,7 @@ async function renderChatPicker() {
     const r = await api('/api/chat/teachers');
     const list = r.ok ? r.teachers : [];
     chatPicker.innerHTML = list.length
-      ? `<p style="color:var(--mute);margin-top:0">Выберите преподавателя.</p><div class="card">${list.map(t => `<div class="list-row go" data-chatteacher="${t.id}" data-name="${esc(t.name)}" role="button" tabindex="0"><span class="ni" aria-hidden="true">👩‍🏫</span><div class="grow"><b>${esc(t.full_name || t.name)}</b> ${unreadTag(t.unread)}<div class="meta">${t.last_text ? (t.last_mine ? 'Вы: ' : '') + esc(t.last_text) : 'Переписки пока нет'}</div></div></div>`).join('')}</div>`
+      ? `<p style="color:var(--mute);margin-top:0">Выберите преподавателя.</p><div class="card">${list.map(t => `<div class="list-row go" data-chatteacher="${t.id}" data-name="${esc(t.name)}" role="button" tabindex="0"><span class="ni" aria-hidden="true">👩‍🏫</span><div class="grow"><b>${esc(t.full_name || t.name)}</b> ${unreadTag(t.unread)}${(t.subjects || []).length ? `<div class="meta">${t.subjects.map(esc).join(', ')}</div>` : ''}<div class="meta">${t.last_text ? (t.last_mine ? 'Вы: ' : '') + esc(t.last_text) : 'Переписки пока нет'}</div></div></div>`).join('')}</div>`
       : emptyState('👩‍🏫', 'Учитель для вашего класса пока не добавлен', 'Когда учитель добавит ваш класс на платформе, вы сможете написать ему здесь. А с вопросами о платформе поможет бот 💬 в правом нижнем углу.', '', '');
     return;
   }
@@ -1280,7 +1327,7 @@ async function renderSettings() {
   applyTheme(st.theme);
   const flags = student
     ? [['remind_new_hw', 'Новое домашнее задание', 'Сообщим, как только учитель выдаст задание'],
-       ['remind_deadline', 'Напоминание о сроке сдачи', 'Накануне срока после 16:00, если задание ещё не сделано. На главной тоже появится напоминание']]
+       ['remind_deadline', 'Напоминание о сроке сдачи', 'В Telegram накануне срока после 16:00, если задание ещё не сделано']]
     : [['tg_messages', 'Новые сообщения учеников', 'Без текста сообщения — только кто написал и ссылка на сайт'],
        ['tg_submissions', 'Развёрнутые ответы на проверку', 'Когда ученик отправит ответ, который проверяете вы']];
   setbox.innerHTML = `<div class="card" style="margin-top:14px"><h3>🔔 Уведомления</h3>
@@ -1318,6 +1365,36 @@ setbox.addEventListener('click', async e => {
     renderSettings();
   }
 });
+
+// ---------- Профиль учителя: ФИО и предметы (можно поменять) ----------
+function drawTeacherCard(user) {
+  const subs = user.subjects || [];
+  pcard.innerHTML = `<h3 style="margin:0">${esc([user.surname, user.name, user.patronymic].filter(Boolean).join(' '))}</h3><span style="color:var(--mute)">Учитель${subs.length ? ' · ' + subs.map(esc).join(', ') : ''}</span>
+<details style="margin-top:12px"${subs.length ? '' : ' open'}><summary style="cursor:pointer;font-weight:600">${subs.length ? 'Изменить предметы' : '⚠️ Укажите предмет, который вы ведёте'}</summary>
+<label style="display:block;margin-top:8px">Предметы (если несколько — через запятую)<input class="fld" id="psubj" value="${esc(subs.join(', '))}" autocomplete="off"></label>
+<button class="btn" id="psubjsave">Сохранить</button> <span id="psubjmsg" class="meta" role="status"></span></details>`;
+  attachSubjectHints(document.getElementById('psubj'));
+}
+pcard.addEventListener('click', async e => {
+  if (!e.target.closest('#psubjsave') || !cur || cur.r != 'teacher') return;
+  const r = await api('/api/profile/subjects', 'POST', { subjects: document.getElementById('psubj').value });
+  const msg = document.getElementById('psubjmsg');
+  if (!r.ok) { msg.style.color = 'var(--bad)'; msg.textContent = r.error; return }
+  cur.user.subjects = r.subjects;
+  drawTeacherCard(cur.user);
+  fillSubjectSelect();
+  document.getElementById('psubjmsg').textContent = 'Сохранено ✓';
+});
+// Предмет в форме ДЗ: один — пишем текстом, несколько — выбор, ни одного — просим указать в профиле
+function fillSubjectSelect() {
+  const subs = (cur && cur.user.subjects) || [];
+  const box = document.getElementById('hwsubjbox');
+  if (!box) return;
+  box.innerHTML = subs.length > 1
+    ? `<label>Предмет <select id="hwsubj" class="fld" style="max-width:240px">${subs.map(x => `<option>${esc(x)}</option>`).join('')}</select></label>`
+    : subs.length ? `<span class="meta">Предмет: <b style="color:var(--ink)">${esc(subs[0])}</b></span>`
+    : `<span class="meta">⚠️ Предмет не указан — <a href="#" data-go="profile" style="color:var(--sage-d)">укажите его в «Профиле»</a>, чтобы ученики видели, по какому он предмету.</span>`;
+}
 
 // ---------- Копирование в другой класс: ДЗ, урок, темы теории ----------
 const otherClasses = from => myClasses.filter(c => c != from);
@@ -1366,7 +1443,7 @@ async function renderParentHome() {
   const pick = kids.length > 1 ? `<div class="sw" role="group" aria-label="Ребёнок" style="margin-bottom:12px">${kids.map(k => `<button class="btn ${k.id == parentChild ? '' : 'alt'}" data-pchild="${k.id}" aria-pressed="${k.id == parentChild}">${esc(k.name)}, ${esc(k.cls)}</button>`).join('')}</div>` : '';
   const ch = r.child;
   const hw = r.homework.length ? r.homework.map(h => { const [label, bg, fg] = HW_STATUS[h.status];
-    return `<div class="list-row"><span class="ni" aria-hidden="true">📚</span><div class="grow"><b>${esc(h.title)}</b>${h.personal ? ' <span class="tag" style="background:var(--sky)">личное</span>' : ''}<div class="meta">${h.due ? 'Срок: ' + fmtD(h.due) : 'Без срока'}${h.extended ? ' (продлён)' : ''}${h.total ? ` · сделано ${h.done} из ${h.total}` : ''}${h.pending ? ` · на проверке у учителя: ${h.pending}` : ''}</div></div><span class="tag" style="background:${bg};${fg ? 'color:' + fg : ''}">${label}</span></div>` }).join('')
+    return `<div class="list-row"><span class="ni" aria-hidden="true">📚</span><div class="grow">${subjTag(h.subject)} <b>${esc(h.title)}</b>${h.personal ? ' <span class="tag" style="background:var(--sky)">личное</span>' : ''}<div class="meta">${h.due ? 'Срок: ' + fmtD(h.due) : 'Без срока'}${h.extended ? ' (продлён)' : ''}${h.total ? ` · сделано ${h.done} из ${h.total}` : ''}${h.pending ? ` · на проверке у учителя: ${h.pending}` : ''}</div></div><span class="tag" style="background:${bg};${fg ? 'color:' + fg : ''}">${label}</span></div>` }).join('')
     : '<p>Домашних заданий пока нет.</p>';
   const ls = r.lessons.length ? r.lessons.map(l => `<div class="list-row"><span class="ni" aria-hidden="true">📖</span><div class="grow"><b>${esc(l.title)}</b><div class="meta">${l.day ? fmtD(l.day) : ''}</div></div><span class="tag">${!l.answered ? 'не отвечал' : l.graded ? `верно ${l.score} из ${l.graded}` : 'ответил'}</span></div>`).join('')
     : '<p>Уроков пока не было.</p>';
@@ -1430,6 +1507,163 @@ document.addEventListener('click', async e => {
   }
 });
 
+// ---------- «Проверка» (учитель): предмет → класс → ДЗ → ученик → его работа ----------
+const chkSection = document.getElementById('checking');
+let chk = { subj: null, cls: null, hw: null, student: null }, chkOverview = null;
+const NO_SUBJ_LABEL = 'Без предмета';
+const subjLabel = s => s || NO_SUBJ_LABEL;
+const STATE_TAG = { done: ['сделано ✓', 'var(--ok)', '#fff'], done_late: ['сделано с опозданием', '#d69e2e', '#fff'],
+  pending: ['ждёт проверки', 'var(--sage-d)', 'var(--card)'], missed: ['не сдано в срок', 'var(--bad)', '#fff'],
+  progress: ['в процессе', 'var(--sky)', ''], todo: ['не начинал', 'var(--rose)', ''], read: ['без заданий', 'var(--line)', ''] };
+const stateTag = x => { const [t, bg, fg] = STATE_TAG[x.status]; return `<span class="tag" style="background:${bg};${fg ? 'color:' + fg : ''}">${t}</span>` };
+function chkCrumbs() {
+  const parts = [['root', 'Проверка']];
+  if (chk.subj !== null && (chkOverview && chkOverview.subjects.length > 1)) parts.push(['subj', subjLabel(chk.subj)]);
+  if (chk.cls) parts.push(['cls', chk.cls]);
+  if (chk.hw) parts.push(['hw', chk.hwTitle || 'Задание']);
+  if (chk.student) parts.push(['student', chk.studentName || 'Ученик']);
+  // не <nav>: этот тег уже занят боковым меню и получил бы его стили
+  return `<div class="crumbs" role="navigation" aria-label="Где вы">${parts.map(([k, t], i) => i == parts.length - 1 ? `<span aria-current="page">${esc(t)}</span>` : `<button type="button" data-crumb="${k}">${esc(t)}</button>`).join('<span aria-hidden="true">›</span>')}</div>`;
+}
+async function renderChecking() {
+  if (!cur || cur.r != 'teacher') return;
+  const o = await api('/api/check/overview');
+  if (!o.ok) { chkSection.innerHTML = `<h1>Проверка</h1><div class="card"><p>${esc(o.error)}</p></div>`; return }
+  chkOverview = o;
+  if (!o.classes.length) { chkSection.innerHTML = '<h1>Проверка</h1>' + emptyState('👥', 'Сначала добавьте свои классы', 'Классы добавляются в разделе «Ученики».', 'Добавить класс', 'students'); return }
+  if (chk.subj === null && o.subjects.length <= 1) chk.subj = o.subjects[0] ?? '';
+  if (chk.student) return chkStudent();
+  if (chk.hw) return chkHomework();
+  if (chk.cls) return chkClassHW();
+  if (chk.subj !== null) return chkClasses();
+  // шаг 1: предметы (+ всё, что ждёт проверки)
+  const bySubj = s => o.pending.filter(p => p.subject == s).length;
+  chkSection.innerHTML = `<h1>Проверка</h1>${chkPendingCard(o.pending)}<p class="meta">Выберите предмет.</p>
+<div class="tiles">${o.subjects.map(sj => `<div class="card tile go" data-csubj="${esc(sj)}" role="button" tabindex="0"><h3>📘 ${esc(subjLabel(sj))}</h3><p>${bySubj(sj) ? `Ждут проверки: <b style="color:var(--ink)">${bySubj(sj)}</b>` : 'Новых ответов нет'}</p></div>`).join('')}</div>`;
+}
+function chkPendingCard(list) {
+  if (!list.length) return '';
+  return `<details class="card" style="margin-bottom:14px;border-color:var(--sage)" open><summary style="cursor:pointer;font-weight:700">📝 Ждут проверки: ${list.length}</summary>
+${list.slice(0, 30).map(p => `<div class="list-row go" data-cjump="${p.hw_id}:${p.student_id}:${esc(p.cls)}:${esc(p.subject)}" role="button" tabindex="0"><span class="ni" aria-hidden="true">🧑‍🎓</span><div class="grow"><b>${esc(p.student)}</b>, ${esc(p.cls)}<div class="meta">${p.subject ? esc(p.subject) + ' · ' : ''}«${esc(p.title)}», задание ${p.idx + 1} · ${fmtTime(p.submitted_at)}</div></div><span class="tag">открыть</span></div>`).join('')}</details>`;
+}
+function chkClasses() {
+  const o = chkOverview;
+  const pend = c => o.pending.filter(p => p.cls == c && p.subject == chk.subj).length;
+  chkSection.innerHTML = `<h1>Проверка</h1>${chkCrumbs()}${o.subjects.length > 1 ? '' : chkPendingCard(o.pending)}<p class="meta">${o.subjects.length > 1 ? esc(subjLabel(chk.subj)) + ' · ' : ''}Выберите класс.</p>
+<div class="tiles">${o.classes.map(c => `<div class="card tile go" data-ccls="${esc(c)}" role="button" tabindex="0"><h3>👥 ${esc(c)}</h3><p>${pend(c) ? `Ждут проверки: <b style="color:var(--ink)">${pend(c)}</b>` : 'Новых ответов нет'}</p></div>`).join('')}</div>`;
+}
+async function chkClassHW() {
+  const r = await api(`/api/check/homework?cls=${encodeURIComponent(chk.cls)}&subject=${encodeURIComponent(chk.subj || '')}`);
+  const list = r.ok ? r.homework : [];
+  chkSection.innerHTML = `<h1>Проверка</h1>${chkCrumbs()}${!r.ok ? `<div class="card"><p>${esc(r.error)}</p></div>`
+    : list.length ? `<p class="meta">Выберите домашнее задание.</p><div class="card">${list.map(h => `<div class="list-row go" data-chw="${h.id}" data-title="${esc(h.title)}" role="button" tabindex="0"><span class="ni" aria-hidden="true">📚</span><div class="grow"><b>${esc(h.title)}</b>${h.for_student ? ` <span class="tag" style="background:var(--sky)">👤 ${esc(h.for_student)}</span>` : ''}<div class="meta">${h.due ? 'Срок: ' + fmtD(h.due) : 'Без срока'} · выдано ${fmtD(h.created.slice(0, 10))}${h.tasks ? ` · сделали ${h.done} из ${h.students}` : ' · без заданий'}</div>${h.tasks && h.students ? `<div class="bar" style="margin:6px 0 0"><i style="width:${Math.round(h.done / h.students * 100)}%"></i></div>` : ''}</div>${h.pending ? `<span class="tag" style="background:var(--sage-d);color:var(--card)">📝 ${h.pending}</span>` : ''}</div>`).join('')}</div>`
+    : emptyState('📚', 'Заданий пока нет', `По предмету «${esc(subjLabel(chk.subj))}» для ${esc(chk.cls)} ещё ничего не выдано.`, 'Выдать задание', 'homework')}`;
+}
+async function chkHomework() {
+  const r = await api('/api/check/hw/' + chk.hw);
+  if (!r.ok) { chk.hw = null; return renderChecking() }
+  const h = r.hw;
+  chk.hwTitle = h.title;
+  const counts = s => r.students.filter(x => x.status == s).length;
+  chkSection.innerHTML = `<h1>Проверка</h1>${chkCrumbs()}
+<div class="card" data-hwcard="${h.id}" style="margin-bottom:14px"><div class="row"><h3 style="margin:0">${h.subject ? subjTag(h.subject) + ' ' : ''}${esc(h.title)}</h3><div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end"><button class="btn alt" data-cedit>Изменить</button>${copyBtn('hw', h.id, h.cls)}<button class="btn alt" data-cdel>Удалить</button></div></div>
+${h.text ? `<p style="white-space:pre-wrap;color:var(--ink)">${mathText(h.text)}</p>` : ''}<p class="meta">${h.due ? 'Срок: ' + fmtD(h.due) : 'Без срока'} · заданий: ${h.tasks}${h.personal ? ' · личное задание' : ''}</p><div data-ceditbox></div></div>
+<div class="chk-sum"><span>✓ сделали: <b>${counts('done') + counts('done_late')}</b></span><span>📝 ждут проверки: <b>${counts('pending')}</b></span><span>⏳ в процессе: <b>${counts('progress')}</b></span><span>✖ не сдали в срок: <b>${counts('missed')}</b></span><span>не начинали: <b>${counts('todo')}</b></span></div>
+<div class="card">${r.students.length ? r.students.map(x => `<div class="list-row go" data-cstudent="${x.id}" data-name="${esc(x.student)}" role="button" tabindex="0"><span class="ni" aria-hidden="true">🧑‍🎓</span><div class="grow"><b>${esc(x.student)}</b><div class="meta">${x.total ? `решено ${x.done} из ${x.total}` : 'без заданий'}${x.pending ? ` · на проверке: ${x.pending}` : ''}${x.extended ? ` · личный срок до ${fmtD(x.due)}` : ''}</div></div>${stateTag(x)}</div>`).join('') : '<p>В классе пока нет учеников.</p>'}</div>`;
+}
+async function chkStudent() {
+  const r = await api(`/api/check/hw/${chk.hw}/student/${chk.student}`);
+  if (!r.ok) { chk.student = null; return renderChecking() }
+  chk.studentName = r.student.name; chk.hwTitle = r.hw.title;
+  const task = t => {
+    let body;
+    if (t.type == 'text') {
+      const s = t.submission;
+      if (!s) body = '<p class="meta">Ответа пока нет.</p>';
+      else {
+        const st = { pending: ['ждёт проверки', 'var(--sage-d)', 'var(--card)'], accepted: ['принято', 'var(--ok)', '#fff'], returned: ['возвращено на доработку', 'var(--rose)', ''] }[s.status];
+        body = `<p style="margin:6px 0"><span class="tag" style="background:${st[1]};${st[2] ? 'color:' + st[2] : ''}">${st[0]}</span> <span class="meta">отправлено ${fmtTime(s.submitted_at)}</span></p>
+${s.answer ? `<div class="chk-answer">${esc(s.answer)}</div>` : ''}${s.photos.length ? `<div class="thumbs">${photoThumbs(s.photos)}</div>` : ''}
+${s.comment ? `<p style="color:var(--ink);margin:6px 0">💬 Ваш комментарий: ${esc(s.comment)}</p>` : ''}
+${s.status == 'pending' ? `<div class="chk-review" data-review="${t.idx}"><label class="meta" style="display:block;margin-top:8px">Комментарий ученику (при возврате — обязательно)<textarea class="fld" rows="3" data-rcomment placeholder="Например: верно, но добавь пример с числами"></textarea></label>
+<div class="row" style="justify-content:flex-start;gap:8px;flex-wrap:wrap"><button class="btn" data-raccept>Принять</button><button class="btn alt" data-rreturn>Вернуть на доработку</button><span class="meta" data-rmsg role="status"></span></div></div>` : ''}`;
+      }
+    } else {
+      body = `<p class="meta" style="margin:6px 0">Верный ответ: <b style="color:var(--ink)">${esc(t.a)}</b></p>` + (t.solved
+        ? `<p style="margin:0"><span class="tag" style="background:var(--ok);color:#fff">решено</span> <span class="meta">${fmtTime(t.at)} · +${t.pts} ${t.pts < 10 ? '(с опозданием)' : ''}</span></p>`
+        : '<p style="margin:0"><span class="tag" style="background:var(--rose)">не решено</span></p>');
+    }
+    return `<div class="card" style="margin-bottom:12px"><p style="color:var(--ink);margin:0"><b>Задание ${t.idx + 1}.</b> <span style="white-space:pre-wrap">${mathText(t.q)}</span></p>${taskImg(t.img)}${body}</div>`;
+  };
+  chkSection.innerHTML = `<h1>Проверка</h1>${chkCrumbs()}
+<div class="row" style="flex-wrap:wrap;gap:8px;margin-bottom:12px"><div><h2 style="margin:0">${esc(r.student.name)}</h2><p class="meta" style="margin:2px 0 0">«${esc(r.hw.title)}» · решено ${r.state.done} из ${r.state.total}${r.state.due ? ' · срок ' + fmtD(r.state.due) : ''}${r.state.extended ? ' (личный)' : ''}</p></div>${stateTag(r.state)}</div>
+${r.tasks.length ? r.tasks.map(task).join('') : '<div class="card"><p>В этом задании нет задач — только описание.</p></div>'}
+<div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn alt" data-cnav="${r.prev ?? ''}" ${r.prev ? '' : 'disabled'}>← Предыдущий ученик</button><button class="btn alt" data-crumb="hw">Весь класс</button><button class="btn alt" data-cnav="${r.next ?? ''}" ${r.next ? '' : 'disabled'}>Следующий ученик →</button></div>`;
+}
+chkSection.addEventListener('keydown', e => {
+  const t = e.target.closest('[role=button]');
+  if (t && (e.key == 'Enter' || e.key == ' ') && t.tagName != 'BUTTON') { e.preventDefault(); t.click() }
+});
+chkSection.addEventListener('click', async e => {
+  if (!cur || cur.r != 'teacher') return;
+  const go_ = fn => { scrollTo(0, 0); return fn() };
+  const cr = e.target.closest('[data-crumb]');
+  if (cr) {
+    const k = cr.dataset.crumb;
+    if (k == 'root') chk = { subj: null, cls: null, hw: null, student: null };
+    if (k == 'subj') Object.assign(chk, { cls: null, hw: null, student: null });
+    if (k == 'cls') Object.assign(chk, { hw: null, student: null });
+    if (k == 'hw') chk.student = null;
+    return go_(renderChecking);
+  }
+  const sj = e.target.closest('[data-csubj]');
+  if (sj) { chk.subj = sj.dataset.csubj; return go_(renderChecking) }
+  const cl = e.target.closest('[data-ccls]');
+  if (cl) { chk.cls = cl.dataset.ccls; return go_(renderChecking) }
+  const hw = e.target.closest('[data-chw]');
+  if (hw) { chk.hw = +hw.dataset.chw; chk.hwTitle = hw.dataset.title; return go_(renderChecking) }
+  const sd = e.target.closest('[data-cstudent]');
+  if (sd) { chk.student = +sd.dataset.cstudent; chk.studentName = sd.dataset.name; return go_(renderChecking) }
+  const nv = e.target.closest('[data-cnav]');
+  if (nv && nv.dataset.cnav) { chk.student = +nv.dataset.cnav; return go_(renderChecking) }
+  const jp = e.target.closest('[data-cjump]');
+  if (jp) {
+    const [hwId, sid, cls, subj] = jp.dataset.cjump.split(':');
+    chk = { subj, cls, hw: +hwId, student: +sid };
+    return go_(renderChecking);
+  }
+  // Проверка развёрнутого ответа: принять или вернуть, с комментарием
+  const rv = e.target.closest('[data-review]');
+  if (rv && (e.target.closest('[data-raccept]') || e.target.closest('[data-rreturn]'))) {
+    const accept = !!e.target.closest('[data-raccept]'), comment = rv.querySelector('[data-rcomment]').value.trim();
+    const msg = rv.querySelector('[data-rmsg]');
+    if (!accept && !comment) { msg.style.color = 'var(--bad)'; msg.textContent = 'Напишите, что нужно исправить.'; return }
+    const r = await api('/api/submissions/review', 'POST', { student_id: chk.student, hw_id: chk.hw, idx: +rv.dataset.review, accept, comment });
+    if (!r.ok) { msg.style.color = 'var(--bad)'; msg.textContent = r.error; return }
+    return chkStudent();
+  }
+  // Изменить / удалить ДЗ (перенесено сюда из раздела «Домашнее задание»)
+  if (e.target.closest('[data-cedit]')) {
+    const box = chkSection.querySelector('[data-ceditbox]');
+    if (box.innerHTML) { box.innerHTML = ''; return }
+    const r = await api('/api/check/hw/' + chk.hw), h = r.hw;
+    box.innerHTML = `<div class="card" style="margin-top:12px;background:var(--bg)"><b>Изменить задание</b><input class="fld" data-e="title" value="${esc(h.title)}" aria-label="Название"><textarea class="fld" data-e="text" rows="3" aria-label="Описание">${esc(h.text || '')}</textarea><label>Срок сдачи <input class="fld" type="date" data-e="due" value="${h.due || ''}" style="max-width:200px"></label><p data-e="err" style="color:var(--bad);min-height:1.2em;margin:4px 0"></p><div style="display:flex;gap:6px"><button class="btn" data-csave>Сохранить</button><button class="btn alt" data-cedit>Отмена</button></div><p class="meta" style="margin-top:8px">Сами задачи не меняются, чтобы не испортить уже проверенные ответы.</p></div>`;
+    return;
+  }
+  if (e.target.closest('[data-csave]')) {
+    const box = chkSection.querySelector('[data-ceditbox]'), v = k => box.querySelector(`[data-e="${k}"]`).value;
+    const r = await api(`/api/homework/${chk.hw}/edit`, 'POST', { title: v('title'), text: v('text'), due: v('due') });
+    if (!r.ok) { box.querySelector('[data-e="err"]').textContent = r.error; return }
+    return chkHomework();
+  }
+  if (e.target.closest('[data-cdel]')) {
+    if (!confirm('Удалить задание? Решения и ответы учеников по нему тоже удалятся.')) return;
+    await api('/api/homework/' + chk.hw, 'DELETE', {});
+    Object.assign(chk, { hw: null, student: null });
+    return go_(renderChecking);
+  }
+});
+
 // ---------- Журнал успеваемости (учитель) ----------
 const gbSection = document.getElementById('gradebook');
 let gbCls = '', gbPreset = 'month', gbFrom = '', gbTo = '';
@@ -1467,7 +1701,7 @@ async function renderGradebook() {
   else if (!r.columns.length) body = emptyState('📒', 'За этот период заданий нет', 'Выберите период побольше или выдайте домашнее задание.', '', '');
   else body = `<p style="color:var(--mute)">Средний результат класса: <b style="color:var(--ink)">${r.class_pct ?? '—'}${r.class_pct == null ? '' : '%'}</b> · заданий и уроков: ${r.columns.length}</p>
 <div class="gb-wrap" tabindex="0" aria-label="Таблица журнала, прокручивается вбок"><table class="gb">
-<thead><tr><th scope="col" class="gb-name">Ученик</th>${r.columns.map(c => `<th scope="col"><span class="gb-kind">${c.kind == 'hw' ? '📚 ДЗ' : '📖 Урок'}${c.personal ? ' · личное' : ''}</span><span class="gb-title">${esc(c.title)}</span><span class="gb-date">${fmtD(c.day)}</span></th>`).join('')}<th scope="col">Итого</th></tr></thead>
+<thead><tr><th scope="col" class="gb-name">Ученик</th>${r.columns.map(c => `<th scope="col"><span class="gb-kind">${c.kind == 'hw' ? '📚 ДЗ' + (c.subject ? ' · ' + esc(c.subject) : '') : '📖 Урок'}${c.personal ? ' · личное' : ''}</span><span class="gb-title">${esc(c.title)}</span><span class="gb-date">${fmtD(c.day)}</span></th>`).join('')}<th scope="col">Итого</th></tr></thead>
 <tbody>${r.rows.map(row => `<tr><th scope="row" class="gb-name">${esc(row.student)}</th>${row.cells.map((c, i) => gbCell(c, r.columns[i])).join('')}<td class="${gbClass(row.total_pct)} gb-total"><b>${row.total_pct ?? '—'}${row.total_pct == null ? '' : '%'}</b></td></tr>`).join('')}</tbody>
 <tfoot><tr><th scope="row" class="gb-name">Среднее</th>${r.averages.map(a => `<td><b>${a ?? '—'}${a == null ? '' : '%'}</b></td>`).join('')}<td><b>${r.class_pct ?? '—'}${r.class_pct == null ? '' : '%'}</b></td></tr></tfoot>
 </table></div>
@@ -1687,10 +1921,7 @@ hwlist.addEventListener('change', async e => {
   hwlist.querySelector(`[data-photos="${key}"]`).innerHTML = photoThumbs(list, key);
 });
 
-// Блок «На проверке» у учителя — над списком заданий
-const hwreview = document.createElement('div'); hwreview.id = 'hwreview';
-hwlist.before(hwreview);
-
+// Одно задание внутри ДЗ. t — смотрит учитель (без полей ответа)
 function hwTaskHTML(h, k, i, t) {
   const num = `${i + 1}. ${mathText(k.q)}`;
   const fav = t ? '' : (() => { const key = 'hw:' + h.id + ':' + i, on = favSet.has(key); return ` <button class="fav" data-fav="${key}" aria-pressed="${on}" aria-label="${on ? 'Убрать из избранного' : 'В избранное'}" title="Избранное">${on ? '★' : '☆'}</button>` })();
@@ -1701,7 +1932,7 @@ function hwTaskHTML(h, k, i, t) {
       : `<div style="color:var(--mute);font-size:14px;margin-top:4px">Ответ: ${esc(k.a)}</div>`;
   } else if (k.type == 'text') {
     const mine = k.photos && k.photos.length ? `<div class="thumbs">${photoThumbs(k.photos)}</div>` : '';
-    if (k.status == 'accepted' || k.solved) body = `<p style="margin:6px 0 0"><span class="tag" style="background:var(--ok);color:#fff">Принято учителем</span></p>${k.answer ? `<div class="meta" style="white-space:pre-wrap;margin-top:4px">${esc(k.answer)}</div>` : ''}${mine}`;
+    if (k.status == 'accepted' || k.solved) body = `<p style="margin:6px 0 0"><span class="tag" style="background:var(--ok);color:#fff">Принято учителем</span></p>${k.answer ? `<div class="meta" style="white-space:pre-wrap;margin-top:4px">${esc(k.answer)}</div>` : ''}${mine}${k.comment ? `<p style="color:var(--ink);margin:6px 0 0">💬 Учитель: ${esc(k.comment)}</p>` : ''}`;
     else if (k.status == 'pending') body = `<p style="margin:6px 0 0"><span class="tag" style="background:var(--sky)">На проверке у учителя</span></p>${k.answer ? `<div class="meta" style="white-space:pre-wrap;margin-top:4px">${esc(k.answer)}</div>` : ''}${mine}`;
     else {
       const key = h.id + ':' + i;
@@ -1717,27 +1948,95 @@ function hwTaskHTML(h, k, i, t) {
   return `<div style="border-top:1px solid var(--line);padding:10px 0"><div style="color:var(--ink)" id="t_${h.id}_${i}">${num}${fav}</div>${taskImg(k.img)}${body}</div>`;
 }
 
+// Карточка ДЗ целиком: заголовок с предметом, кому, материал, описание, задачи, срок
 function hwCardHTML(h, t) {
-  const head = `<div class="row"><h3 style="margin:0">${esc(h.title)}</h3>${t ? `<div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end"><button class="btn alt" data-edit="${h.id}">Изменить</button>${copyBtn('hw', h.id, curCls)}<button class="btn alt" data-del="${h.id}" aria-label="Удалить задание">Удалить</button></div>` : ''}</div>`;
-  const who = t && h.for_student ? `<p><span class="tag" style="background:var(--sky)">👤 Только для: ${esc(h.for_student.name)}</span></p>` : (!t && h.personal ? '<p><span class="tag" style="background:var(--sky)">👤 Задание лично для вас</span></p>' : '');
+  const head = `<div class="row"><h3 style="margin:0">${h.subject ? subjTag(h.subject) + ' ' : ''}${esc(h.title)}</h3></div>`;
+  const who = !t && h.personal ? '<p><span class="tag" style="background:var(--sky)">👤 Задание лично для вас</span></p>' : '';
   const link = h.link ? `<p><a class="btn alt" href="${esc(h.link)}" target="_blank" rel="noopener noreferrer">📎 Материал к заданию</a></p>` : '';
-  return `<div class="card" style="margin-bottom:12px" data-hwcard="${h.id}">${head}${who}${h.text ? `<p style="white-space:pre-wrap;color:var(--ink)">${mathText(h.text)}</p>` : ''}${link}${h.tasks.map((k, i) => hwTaskHTML(h, k, i, t)).join('')}<span class="tag">${h.due ? 'Сдать до ' + fmtD(h.due) : 'Без срока'}</span>${h.extended ? ` <span class="tag" style="background:var(--sky)">${h.extended == 'gift' ? 'срок продлён за баллы' : 'срок продлил учитель'}</span>` : ''}<div data-editbox></div></div>`;
+  return `<div class="card" style="margin-bottom:12px" data-hwcard="${h.id}">${head}${!t && h.teacher ? `<p class="meta" style="margin:4px 0 0">${esc(h.teacher)}</p>` : ''}${who}${h.text ? `<p style="white-space:pre-wrap;color:var(--ink)">${mathText(h.text)}</p>` : ''}${link}${h.tasks.map((k, i) => hwTaskHTML(h, k, i, t)).join('')}<span class="tag">${h.due ? 'Сдать до ' + fmtD(h.due) : 'Без срока'}</span>${h.extended ? ` <span class="tag" style="background:var(--sky)">${h.extended == 'gift' ? 'срок продлён за баллы' : 'срок продлил учитель'}</span>` : ''}<div data-editbox></div></div>`;
 }
 
 let hwCache = [];
 async function renderHW() {
   if (!cur) return;
   const t = cur.r == 'teacher';
-  if (t && !curCls) { hwreview.innerHTML = ''; hwlist.innerHTML = emptyState('👥', 'Сначала добавьте свои классы', 'Классы добавляются в разделе «Ученики». После этого здесь появятся данные ваших классов.', 'Добавить класс', 'students'); hwprog.innerHTML = ''; return }
+  if (t && !curCls) { hwlist.innerHTML = emptyState('👥', 'Сначала добавьте свои классы', 'Классы добавляются в разделе «Ученики». После этого здесь появятся данные ваших классов.', 'Добавить класс', 'students'); hwprog.innerHTML = ''; return }
   if (t && !myClasses.length) { const c = await api('/api/classes'); myClasses = c.ok ? c.classes : [] }  // для «Копировать»
   const r = await api('/api/homework' + (t ? '?cls=' + encodeURIComponent(curCls) : ''));
   if (!r.ok) { hwlist.innerHTML = `<div class="card"><p>${esc(r.error)}</p></div>`; return }
   const l = hwCache = r.homework;
-  hwlist.innerHTML = l.length ? l.map(h => hwCardHTML(h, t)).join('')
-    : (t ? emptyState('📚', 'Для класса ' + esc(curCls) + ' заданий пока нет', 'Выдайте первое задание в форме выше: из банка заданий или своё.', '', '')
-         : emptyState('📭', 'Домашних заданий пока нет', 'Когда учитель выдаст задание, оно появится здесь. А пока можно потренироваться.', 'Перейти в «Практику»', 'practice'));
-  if (t) { renderProgress(l); renderReviewQueue(); fillWhoSelect() }
+  if (!t) return renderStudentHW(l);
+  // Учитель: здесь только выдать ДЗ и продлить срок. Выданные задания и их проверка — в разделе «Проверка».
+  hwlist.innerHTML = '';
+  await renderExtendCard(l);
+  fillWhoSelect();
 }
+
+// ---------- Ученик: предмет → задание → задачи ----------
+let hwSubj = null, hwOpenId = null, hwKeep = false;   // что открыто; hwKeep — не сбрасывать при переходе
+const NO_SUBJ = 'Без предмета';
+const hwDone = h => h.tasks.length > 0 && h.tasks.every(x => x.solved);
+const hwOverdue = h => h.due && h.due < new Date().toLocaleDateString('sv-SE') && !hwDone(h);
+function hwStatusTag(h) {
+  const n = h.tasks.length, d = h.tasks.filter(x => x.solved).length, wait = h.tasks.filter(x => x.status == 'pending').length;
+  if (!n) return '<span class="tag">прочитать</span>';
+  if (d == n) return '<span class="tag" style="background:var(--ok);color:#fff">сделано ✓</span>';
+  if (hwOverdue(h)) return '<span class="tag" style="background:var(--bad);color:#fff">срок прошёл</span>';
+  if (wait) return `<span class="tag" style="background:var(--sky)">на проверке: ${wait}</span>`;
+  return `<span class="tag">${d} из ${n}</span>`;
+}
+function renderStudentHW(list) {
+  hwprog.innerHTML = '';
+  if (!list.length) { hwlist.innerHTML = emptyState('📭', 'Домашних заданий пока нет', 'Когда учитель выдаст задание, оно появится здесь. А пока можно потренироваться.', 'Перейти в «Практику»', 'practice'); return }
+  const subjOf = h => h.subject || NO_SUBJ;
+  // шаг 3: само задание
+  const open = hwOpenId && list.find(h => h.id == hwOpenId);
+  if (open) {
+    hwSubj = subjOf(open);
+    hwlist.innerHTML = `<div class="row" style="justify-content:flex-start;gap:8px;flex-wrap:wrap;margin-bottom:12px"><button class="btn alt" data-hwback="list">← ${esc(hwSubj)}</button><button class="btn alt" data-hwback="subjects">Все предметы</button></div>${hwCardHTML(open, false)}`;
+    return;
+  }
+  hwOpenId = null;
+  const groups = {};
+  list.forEach(h => (groups[subjOf(h)] = groups[subjOf(h)] || []).push(h));
+  const names = Object.keys(groups).sort((a, b) => (a == NO_SUBJ) - (b == NO_SUBJ) || a.localeCompare(b, 'ru'));
+  // шаг 2: задания выбранного предмета
+  if (hwSubj && groups[hwSubj]) {
+    const items = groups[hwSubj].slice().sort((a, b) => hwDone(a) - hwDone(b) || (a.due || '9999').localeCompare(b.due || '9999'));
+    const teachers = [...new Set(items.map(h => h.teacher).filter(Boolean))];
+    hwlist.innerHTML = `<div class="row" style="justify-content:flex-start;gap:8px;margin-bottom:6px"><button class="btn alt" data-hwback="subjects">← Все предметы</button></div>
+<h2 style="margin:10px 0 2px">${esc(hwSubj)}</h2>${teachers.length ? `<p class="meta" style="margin:0 0 10px">${teachers.map(esc).join(', ')}</p>` : ''}
+<div class="card">${items.map(h => `<div class="list-row go" data-hwopen="${h.id}" role="button" tabindex="0"><span class="ni" aria-hidden="true">${hwDone(h) ? '✅' : hwOverdue(h) ? '⏰' : '📚'}</span><div class="grow"><b>${esc(h.title)}</b>${h.personal ? ' <span class="tag" style="background:var(--sky)">лично вам</span>' : ''}<div class="meta">${h.due ? 'Сдать до ' + fmtD(h.due) : 'Без срока'}${h.extended ? ' · срок продлён' : ''}${h.tasks.length ? ` · заданий: ${h.tasks.length}` : ''}</div>${h.tasks.length ? `<div class="bar" style="margin:6px 0 0"><i style="width:${Math.round(h.tasks.filter(x => x.solved).length / h.tasks.length * 100)}%"></i></div>` : ''}</div>${hwStatusTag(h)}</div>`).join('')}</div>`;
+    return;
+  }
+  // шаг 1: предметы
+  hwSubj = null;
+  hwlist.innerHTML = `<p class="meta" style="margin-top:0">Выберите предмет.</p><div class="tiles hw-subjects">${names.map(n => {
+    const g = groups[n], left = g.filter(h => !hwDone(h) && h.tasks.length), late = g.filter(hwOverdue).length;
+    const next = g.filter(h => !hwDone(h) && h.due).map(h => h.due).sort()[0];
+    const teachers = [...new Set(g.map(h => h.teacher).filter(Boolean))];
+    return `<div class="card tile go" data-hwsubj="${esc(n)}" role="button" tabindex="0"><h3>📘 ${esc(n)}</h3>${teachers.length ? `<p class="meta" style="margin:0 0 6px">${teachers.map(esc).join(', ')}</p>` : ''}<p>${left.length ? `Не сделано: <b style="color:var(--ink)">${left.length}</b>` : 'Всё сделано ✓'}${next ? `<br>Ближайший срок: ${fmtD(next)}` : ''}</p>${late ? `<span class="tag" style="background:var(--bad);color:#fff">срок прошёл: ${late}</span>` : ''}</div>`;
+  }).join('')}</div>`;
+}
+hwlist.addEventListener('click', e => {
+  if (!cur || cur.r != 'student') return;
+  const sj = e.target.closest('[data-hwsubj]');
+  if (sj) { hwSubj = sj.dataset.hwsubj; hwOpenId = null; renderStudentHW(hwCache); scrollTo(0, 0); return }
+  const op = e.target.closest('[data-hwopen]');
+  if (op) { hwOpenId = +op.dataset.hwopen; renderStudentHW(hwCache); scrollTo(0, 0); return }
+  const bk = e.target.closest('[data-hwback]');
+  if (bk) { hwOpenId = null; if (bk.dataset.hwback == 'subjects') hwSubj = null; renderStudentHW(hwCache); scrollTo(0, 0) }
+});
+hwlist.addEventListener('keydown', e => {
+  const t = e.target.closest('[data-hwsubj],[data-hwopen]');
+  if (t && (e.key == 'Enter' || e.key == ' ')) { e.preventDefault(); t.click() }
+});
+// С главной («Ближайшие дедлайны») — сразу в нужное задание
+document.addEventListener('click', e => {
+  const d = e.target.closest('[data-deadline]');
+  if (!d || !cur || cur.r != 'student') return;
+  hwOpenId = +d.dataset.deadline; hwKeep = true;
+}, true);
 
 // «Кому»: всему классу или одному ученику
 async function fillWhoSelect() {
@@ -1748,66 +2047,42 @@ async function fillWhoSelect() {
   if ([...hwwho.options].some(o => o.value == keep)) hwwho.value = keep;
 }
 
-// Ответы на проверку
-async function renderReviewQueue() {
-  const r = await api('/api/submissions?cls=' + encodeURIComponent(curCls));
-  const items = r.ok ? r.items : [];
-  hwreview.innerHTML = items.length
-    ? `<div class="card" style="margin-bottom:14px;border-color:var(--sage)"><h3>📝 На проверке: ${items.length}</h3>${items.map(x => `<div class="list-row" data-sub="${x.student_id}:${x.hw_id}:${x.idx}"><span class="ni" aria-hidden="true">🧑‍🎓</span><div class="grow"><b>${esc(x.student)}</b> · «${esc(x.title)}», задание ${x.idx + 1}<div class="meta">${mathText(x.q)}</div>${x.answer ? `<div style="white-space:pre-wrap;color:var(--ink);background:var(--bg);border-radius:10px;padding:8px 10px;margin:6px 0">${esc(x.answer)}</div>` : ''}${x.photos && x.photos.length ? `<div class="thumbs">${photoThumbs(x.photos)}</div>` : ''}<div class="meta">Отправлено ${fmtTime(x.submitted_at)}</div><div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"><button class="btn" data-accept>Принять</button><button class="btn alt" data-return>Вернуть на доработку</button></div></div></div>`).join('')}</div>`
-    : '';
-}
-hwreview.addEventListener('click', async e => {
-  const row = e.target.closest('[data-sub]');
-  if (!row) return;
-  const [student_id, hw_id, idx] = row.dataset.sub.split(':').map(Number);
-  let body;
-  if (e.target.closest('[data-accept]')) body = { student_id, hw_id, idx, accept: true };
-  else if (e.target.closest('[data-return]')) {
-    const comment = prompt('Что нужно исправить? Ученик увидит этот комментарий.');
-    if (!comment) return;
-    body = { student_id, hw_id, idx, accept: false, comment };
-  } else return;
-  const r = await api('/api/submissions/review', 'POST', body);
-  if (!r.ok) { alert(r.error); return }
-  renderHW();
-});
-
-async function renderProgress(hl) {
-  hl = hl.filter(h => h.tasks.length);
-  if (!hl.length) { hwprog.innerHTML = ''; return }
-  const r = await api('/api/progress?cls=' + encodeURIComponent(curCls));
-  const sl = r.ok ? r.students : [];
-  hwprog.innerHTML = `<h2 style="margin-top:24px">Выполнение, ${esc(curCls)}</h2><p style="color:var(--mute);margin-top:0">Решено заданий из выданных каждым учеником.</p><div class="card" style="overflow-x:auto">` + (sl.length ? `<table><tr><th>Ученик</th>${hl.map(h => `<th>${esc(h.title)}</th>`).join('')}<th>Всего</th></tr>` + sl.map(u => {
-    let d = 0, n = 0;
-    const cells = hl.map(h => {
-      if (h.for_student && h.for_student.name != u.surname + ' ' + u.name) return '<td style="color:var(--mute)">—</td>'; // личное ДЗ другого ученика
-      const k = h.tasks.filter((_, i) => u.done.includes(h.id + '_' + i)).length; d += k; n += h.tasks.length;
-      return `<td><span class="tag" style="background:${k == h.tasks.length ? 'var(--ok);color:#fff' : k ? 'var(--sand)' : 'var(--rose)'}">${k}/${h.tasks.length}</span></td>`;
-    }).join('');
-    return `<tr><td>${esc(u.surname + ' ' + u.name)}</td>${cells}<td><b>${n ? Math.round(d / n * 100) + '%' : '—'}</b></td></tr>`;
-  }).join('') + '</table>' : '<p>В этом классе пока нет учеников.</p>') + '</div>';
-  if (!sl.length) return;
-  // Продление срока отдельному ученику (исключение — например, по справке о болезни)
+// Продлить срок: всему классу (меняется общий срок) или одному ученику (личный срок, например по справке)
+async function renderExtendCard(hl) {
+  const today = new Date().toLocaleDateString('sv-SE');
+  const active = hl.filter(h => h.due).sort((a, b) => b.due.localeCompare(a.due));
   const [st, ex] = await Promise.all([api('/api/students'), api('/api/extensions?cls=' + encodeURIComponent(curCls))]);
   const studs = (st.ok ? st.students : []).filter(x => x.cls == curCls);
   const exts = ex.ok ? ex.extensions : [];
   const nameOf = id => { const x = studs.find(s => s.id == id); return x ? x.surname + ' ' + x.name : '?' };
   const hwOf = id => { const h = hl.find(h => h.id == id); return h ? h.title : '?' };
-  hwprog.insertAdjacentHTML('beforeend', `<div class="card" style="margin-top:14px"><h3>Продлить срок ученику</h3><p>Как исключение, например по справке о болезни. Баллы за задания будут считаться по новому сроку.</p><div class="row" style="flex-wrap:wrap;justify-content:flex-start;margin-top:8px"><select class="fld" id="exstud" style="width:auto;margin:0" aria-label="Ученик">${studs.map(x => `<option value="${x.id}">${esc(x.surname + ' ' + x.name)}</option>`).join('')}</select><select class="fld" id="exhw" style="width:auto;margin:0" aria-label="Задание">${hl.map(h => `<option value="${h.id}">${esc(h.title)}</option>`).join('')}</select><input type="date" class="fld" id="exdue" style="width:auto;margin:0" aria-label="Новый срок"><button class="btn" id="exbtn">Продлить</button></div><p id="exmsg" style="min-height:1.2em"></p>${exts.length ? `<p style="margin-top:8px"><b>Личные сроки:</b><br>${exts.map(x => `${esc(nameOf(x.user_id))} — «${esc(hwOf(x.hw_id))}» до ${fmtD(x.due)} (${x.source == 'gift' ? 'куплено за баллы' : 'продлил учитель'})`).join('<br>')}</p>` : ''}</div>`);
+  hwprog.innerHTML = `<div class="card" style="margin-top:14px"><h3>⏰ Продлить срок</h3>${active.length ? `<p>Всему классу — меняется общий срок. Одному ученику — личный срок (например, по справке о болезни), баллы ему считаются по новому сроку.</p>
+<div class="row" style="flex-wrap:wrap;justify-content:flex-start;gap:8px;margin-top:8px">
+<label>Задание <select class="fld" id="exhw" style="width:auto;margin:0">${active.map(h => `<option value="${h.id}" data-due="${h.due}">${h.subject ? esc(h.subject) + ' · ' : ''}${esc(h.title)} (до ${fmtD(h.due)})${h.due < today ? ' — срок прошёл' : ''}</option>`).join('')}</select></label>
+<label>Кому <select class="fld" id="exstud" style="width:auto;margin:0"><option value="">Всему классу</option>${studs.map(x => `<option value="${x.id}">${esc(x.surname + ' ' + x.name)}</option>`).join('')}</select></label>
+<label>Новый срок <input type="date" class="fld" id="exdue" style="width:auto;margin:0"></label><button class="btn" id="exbtn">Продлить</button></div><p id="exmsg" style="min-height:1.2em"></p>`
+    : '<p>Пока нет заданий со сроком сдачи в этом классе.</p>'}
+${exts.length ? `<p style="margin-top:8px"><b>Личные сроки:</b><br>${exts.map(x => `${esc(nameOf(x.user_id))} — «${esc(hwOf(x.hw_id))}» до ${fmtD(x.due)} (${x.source == 'gift' ? 'куплено за баллы' : 'продлил учитель'})`).join('<br>')}</p>` : ''}
+<p class="meta" style="margin-top:8px">Выданные задания, их изменение и проверка — в разделе <a href="#" data-go="checking" style="color:var(--sage-d)">«Проверка»</a>.</p></div>`;
 }
 hwprog.addEventListener('click', async e => {
   if (!e.target.closest('#exbtn')) return;
-  if (!exdue.value) { exmsg.textContent = 'Выберите новую дату.'; return }
-  const r = await api('/api/homework/' + exhw.value + '/extend', 'POST', { student_id: +exstud.value, due: exdue.value });
+  if (!exdue.value) { exmsg.style.color = 'var(--bad)'; exmsg.textContent = 'Выберите новую дату.'; return }
+  const r = exstud.value
+    ? await api('/api/homework/' + exhw.value + '/extend', 'POST', { student_id: +exstud.value, due: exdue.value })
+    : await api('/api/homework/' + exhw.value + '/edit', 'POST', { due: exdue.value });
   if (!r.ok) { exmsg.style.color = 'var(--bad)'; exmsg.textContent = r.error; return }
-  renderHW();
+  await renderHW();
+  const m = document.getElementById('exmsg');
+  if (m) { m.style.color = 'var(--ok)'; m.textContent = 'Срок продлён ✓' }
 });
 
 hwadd.onclick = async () => {
   const items = bankItems();
   const tasks = [...hwbank.querySelectorAll('input:checked')].map(i => { const k = items[+i.dataset.b]; return { q: k.q, a: k.a, s: k.s, type: k.type, img: k.img || '' } });
   hwadd.disabled = true;
-  const r = await api('/api/homework', 'POST', { cls: hwsel.value, title: hwt.value.trim(), text: hwx.value.trim(), due: hwd.value, student_id: hwwho.value ? +hwwho.value : null, tasks });
+  const subjSel = document.getElementById('hwsubj');
+  const r = await api('/api/homework', 'POST', { subject: subjSel ? subjSel.value : '', cls: hwsel.value, title: hwt.value.trim(), text: hwx.value.trim(), due: hwd.value, student_id: hwwho.value ? +hwwho.value : null, tasks });
   hwadd.disabled = false;
   if (!r.ok) { hwerr.textContent = r.error; return }
   hwerr.textContent = '';
@@ -1917,7 +2192,7 @@ nav.addEventListener('click', e => { if (e.target.closest('[data-act=navclose]')
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && document.body.classList.contains('nav-open')) setNav(false) });
 
 // ---------- Иконки разделов ----------
-const ICONS = { gradebook: '📒', home: '🏠', lesson: '📖', rating: '🏆', review: '🔁', theory: '📘', practice: '🎯', courses: '🎓',
+const ICONS = { checking: '✅', gradebook: '📒', home: '🏠', lesson: '📖', rating: '🏆', review: '🔁', theory: '📘', practice: '🎯', courses: '🎓',
   homework: '📚', chat: '💬', motivation: '🔥', gifts: '🎁', favs: '⭐', settings: '⚙️', profile: '👤', students: '👥' };
 
 // ---------- Нижняя панель на телефоне: 5 главных разделов ----------
@@ -1929,7 +2204,7 @@ document.body.appendChild(tabbar);
 function buildTabbar(role) {
   const tabs = role == 'parent' ? [['home', 'Ребёнок'], ['settings', 'Настройки'], ['profile', 'Профиль']]
     : role == 'teacher'
-    ? [['home', 'Главная'], ['students', 'Ученики'], ['homework', 'ДЗ'], ['chat', 'Чат'], ['profile', 'Профиль']]
+    ? [['home', 'Главная'], ['homework', 'ДЗ'], ['checking', 'Проверка'], ['chat', 'Чат'], ['profile', 'Профиль']]
     : [['home', 'Главная'], ['homework', 'ДЗ'], ['practice', 'Практика'], ['chat', 'Чат'], ['profile', 'Профиль']];
   tabbar.innerHTML = tabs.map(([id, label]) => `<button data-go="${id}"><span class="ni" aria-hidden="true">${ICONS[id]}</span>${label}${id == 'chat' ? '<span class="badge" hidden></span>' : ''}</button>`).join('');
 }
@@ -1964,7 +2239,7 @@ async function renderStudentDash(u) {
   hsub.textContent = parts.length ? parts.join(' · ').replace(/^./, c => c.toUpperCase()) + '.' : 'Все задания решены — можно потренироваться в «Практике».';
 
   const deadlines = r.deadlines.length
-    ? r.deadlines.map(d => `<div class="list-row go" data-go="homework" role="button" tabindex="0"><span class="ni" aria-hidden="true">📚</span><div class="grow"><b>${esc(d.title)}</b>${d.extended ? ' <span class="tag" style="background:var(--sky)">продлено</span>' : ''}<div class="meta">${dueText(d)}${d.total ? ` · решено ${d.solved} из ${d.total}` : ''}</div>${d.total ? `<div class="bar" style="margin:6px 0 0"><i style="width:${Math.round(d.solved / d.total * 100)}%"></i></div>` : ''}</div></div>`).join('')
+    ? r.deadlines.map(d => `<div class="list-row go" data-go="homework" data-deadline="${d.id}" role="button" tabindex="0"><span class="ni" aria-hidden="true">📚</span><div class="grow">${subjTag(d.subject)} <b>${esc(d.title)}</b>${d.extended ? ' <span class="tag" style="background:var(--sky)">продлено</span>' : ''}<div class="meta">${dueText(d)}${d.total ? ` · решено ${d.solved} из ${d.total}` : ''}</div>${d.total ? `<div class="bar" style="margin:6px 0 0"><i style="width:${Math.round(d.solved / d.total * 100)}%"></i></div>` : ''}</div></div>`).join('')
       + (r.deadlines_total > r.deadlines.length ? `<p style="margin-top:8px">И ещё ${r.deadlines_total - r.deadlines.length} — в разделе «Домашнее задание».</p>` : '')
     : `<div class="empty" style="padding:12px"><div class="ei" aria-hidden="true">🎉</div><h3>Все задания решены</h3><p>Новые задания появятся, когда учитель их выдаст.</p><button class="btn alt" data-go="practice">Потренироваться в «Практике»</button></div>`;
   const events = r.events.length
@@ -1974,9 +2249,7 @@ async function renderStudentDash(u) {
     : '<p>Здесь появятся начисления баллов и ответы учителей.</p>';
   const pct = Math.min(100, Math.round(m.week_done / m.week_goal * 100));
   hgrid.className = '';
-  const rem = r.reminders || [];
   hgrid.innerHTML = `<div class="dash-stack">
-${rem.length ? `<div class="card remind" role="status"><h3>⏰ Не забудьте</h3>${rem.map(x => `<div class="list-row go" data-go="homework" role="button" tabindex="0"><div class="grow"><b>${esc(x.title)}</b><div class="meta">Срок — ${x.when} до 23:59 · ${x.left == 1 ? 'осталось 1 задание' : 'осталось заданий: ' + x.left}</div></div></div>`).join('')}</div>` : ''}
 <div class="card"><h3>📅 Ближайшие дедлайны</h3>${deadlines}</div>
 <div class="tiles">
 <div class="card tile go" data-go="gifts"><h3>⭐ Баллы</h3><div class="big">${r.pts}</div><p>Потратить в «Подарочках»</p></div>
@@ -2002,7 +2275,8 @@ async function renderTeacherDash() {
     : emptyState('👥', 'Пока нет классов', 'Добавьте классы в разделе «Ученики»: ученики распределятся к вам сами, когда зарегистрируются со своим классом.', 'Добавить класс', 'students');
   hgrid.innerHTML = `<h2 style="margin:18px 0 10px">Классы</h2>${classes}
 <h2 style="margin:24px 0 10px">Работа</h2><div class="grid">
-<div class="card go" data-go="homework"><h3>📚 Домашнее задание</h3><p>${r.pending ? 'Ответов на проверке: ' + r.pending : 'Выдать задание и посмотреть, кто решил'}</p>${r.pending ? `<span class="tag" style="background:var(--sage-d);color:var(--card)">📝 ${r.pending}</span>` : ''}</div>
+<div class="card go" data-go="homework"><h3>📚 Домашнее задание</h3><p>Выдать задание классу или ученику, продлить срок</p></div>
+<div class="card go" data-go="checking"><h3>✅ Проверка</h3><p>${r.pending ? 'Ответов ждут проверки: ' + r.pending : 'Как ученики выполнили ДЗ'}</p>${r.pending ? `<span class="tag" style="background:var(--sage-d);color:var(--card)">📝 ${r.pending}</span>` : ''}</div>
 <div class="card go" data-go="chat"><h3>💬 Чат с учениками</h3><p>${r.unread ? 'Непрочитанных сообщений: ' + r.unread : 'Новых сообщений нет'}</p>${r.unread ? unreadTag(r.unread) : ''}</div>
 <div class="card go" data-go="review"><h3>🔁 Ошибки класса</h3><p>Что разобрать на уроке</p></div>
 <div class="card go" data-go="lesson"><h3>📖 Уроки</h3><p>Создать урок и посмотреть, кто прошёл</p></div>

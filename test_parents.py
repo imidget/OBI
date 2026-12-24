@@ -32,7 +32,7 @@ def client(ip):
 
 
 teacher, ilya, anya, mom, dad, stranger = (client(f"10.9.0.{i}") for i in range(1, 7))
-teacher.post("/api/register", json={"role": "teacher", "surname": "Иванова", "name": "Мария", "patronymic": "Петровна", "pw": "x" * 12, "code": "code-1"})
+teacher.post("/api/register", json={"role": "teacher", "subjects": "Математика", "surname": "Иванова", "name": "Мария", "patronymic": "Петровна", "pw": "x" * 12, "code": "code-1"})
 teacher.post("/api/classes", json={"cls": "9А"})
 ilya.post("/api/register", json={"role": "student", "surname": "Петров", "name": "Илья", "cls": "9А", "pw": "pass123"})
 anya.post("/api/register", json={"role": "student", "surname": "Смирнова", "name": "Аня", "cls": "9А", "pw": "pass123"})
@@ -75,7 +75,7 @@ check("ДЗ: в процессе, не сдано в срок, на провер
 check("урок: 1 из 1 верно", s["lessons"][0]["score"] == 1 and s["lessons"][0]["done"], s["lessons"])
 check("процент за месяц посчитан", s["month_pct"] is not None and s["month_items"], s["month_pct"])
 check("история баллов есть", s["history"] and s["history"][0]["delta"] == 10)
-check("учителя класса показаны", s["teachers"] == ["Иванова Мария Петровна"])
+check("учителя класса показаны с предметом", s["teachers"] == ["Иванова Мария Петровна — Математика"], s["teachers"])
 flat = str(s)
 check("тексты ответов и переписка родителю не видны", "Секретный текст" not in flat and "Личное сообщение" not in flat)
 check("чужого ребёнка не видно", mom.get(f"/api/parent/child/{anya_id}").status_code == 404)

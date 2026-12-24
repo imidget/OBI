@@ -38,21 +38,21 @@ student = new_client("10.1.0.2")
 other = new_client("10.1.0.3")
 
 # 1. Регистрация учителя только с кодом
-T_DATA = {"role": "teacher", "surname": "Иванова", "name": "Мария", "patronymic": "Петровна", "pw": "teacher-pass-1"}
+T_DATA = {"role": "teacher", "subjects": "Математика", "surname": "Иванова", "name": "Мария", "patronymic": "Петровна", "pw": "teacher-pass-1"}
 r = teacher.post("/api/register", json=T_DATA)
 check("учитель без кода не регистрируется", r.status_code == 400 and "код" in r.get_json()["error"], r.get_json())
 r = teacher.post("/api/register", json={**T_DATA, "code": "test-invite-42"})
 t_user = r.get_json().get("user", {})
 check("учитель регистрируется по ФИО с кодом",
       r.get_json()["ok"] and t_user.get("patronymic") == "Петровна" and "login" not in t_user, r.get_json())
-r = new_client("10.1.0.4").post("/api/register", json={"role": "teacher", "surname": "Ли", "name": "Анна", "patronymic": "",
+r = new_client("10.1.0.4").post("/api/register", json={"role": "teacher", "subjects": "Математика", "surname": "Ли", "name": "Анна", "patronymic": "",
                                                       "pw": "teacher-pass-2", "code": "test-invite-42"})
 check("учитель без отчества тоже регистрируется", r.get_json()["ok"], r.get_json())
-r = new_client("10.1.0.5").post("/api/register", json={"role": "teacher", "surname": "Иванова", "name": "Мария",
+r = new_client("10.1.0.5").post("/api/register", json={"role": "teacher", "subjects": "Математика", "surname": "Иванова", "name": "Мария",
                                                       "patronymic": "Петровна", "pw": "x" * 12, "code": "test-invite-42"})
 check("второй учитель с тем же ФИО не создаётся", r.status_code == 400, r.get_json())
 t2 = new_client("10.1.0.6")
-r = t2.post("/api/login", json={"role": "teacher", "surname": "иванова ", "name": "МАРИЯ", "patronymic": "петровна", "pw": "teacher-pass-1"})
+r = t2.post("/api/login", json={"role": "teacher", "subjects": "Математика", "surname": "иванова ", "name": "МАРИЯ", "patronymic": "петровна", "pw": "teacher-pass-1"})
 check("учитель входит по ФИО без учёта регистра", r.get_json()["ok"], r.get_json())
 
 # 2. Ученик
@@ -226,7 +226,7 @@ check("не больше 20 сообщений в минуту", 429 in codes, c
 
 # 15. Ученики распределяются по учителям их классов
 li = new_client("10.1.0.30")
-li.post("/api/login", json={"role": "teacher", "surname": "Ли", "name": "Анна", "patronymic": "", "pw": "teacher-pass-2"})
+li.post("/api/login", json={"role": "teacher", "subjects": "Математика", "surname": "Ли", "name": "Анна", "patronymic": "", "pw": "teacher-pass-2"})
 check("у нового учителя классов нет", li.get("/api/classes").get_json()["classes"] == [])
 check("чужой класс: ДЗ не видно", li.get("/api/homework?cls=10А").status_code == 403)
 check("чужой класс: рейтинг не виден", li.get("/api/rating?cls=10А").status_code == 403)

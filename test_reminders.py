@@ -38,7 +38,7 @@ def client(ip):
 
 
 teacher, student, student2 = client("10.5.0.1"), client("10.5.0.2"), client("10.5.0.3")
-teacher.post("/api/register", json={"role": "teacher", "surname": "Иванова", "name": "Мария", "patronymic": "Петровна", "pw": "x" * 12, "code": "code-1"})
+teacher.post("/api/register", json={"role": "teacher", "subjects": "Математика", "surname": "Иванова", "name": "Мария", "patronymic": "Петровна", "pw": "x" * 12, "code": "code-1"})
 teacher.post("/api/classes", json={"cls": "10А"})
 student.post("/api/register", json={"role": "student", "surname": "Петров", "name": "Илья", "cls": "10А", "pw": "pass123"})
 student2.post("/api/register", json={"role": "student", "surname": "Смирнова", "name": "Аня", "cls": "10А", "pw": "pass123"})
@@ -109,13 +109,7 @@ evening = day.replace(hour=17)
 n = reminders.due_reminders(evening)
 check("вечером накануне — только тому, кто не доделал", n == 1 and sent[0][0] == "111" and "Осталось заданий: 1" in sent[0][1], sent)
 check("второй раз не напоминает", reminders.due_reminders(evening) == 0)
-student.post("/api/settings", json={"remind_deadline": False})
-d = student.get("/api/dashboard").get_json()
-check("выключил напоминания — на главной их нет", d.get("reminders") == [], d.get("reminders"))
-student.post("/api/settings", json={"remind_deadline": True})
-d = student.get("/api/dashboard").get_json()
-check("на главной ученика — напоминание «завтра»", any(r["title"] == "Проценты" and r["when"] == "завтра" and r["left"] == 1 for r in d["reminders"]), d.get("reminders"))
-check("у сделавшего напоминания нет", not any(r["title"] == "Проценты" for r in student2.get("/api/dashboard").get_json()["reminders"]))
+check("на главной отдельного блока напоминаний нет (сроки — в «Ближайших дедлайнах»)", "reminders" not in student.get("/api/dashboard").get_json())
 
 # ---------- Учителю ----------
 sent.clear()

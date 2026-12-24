@@ -28,8 +28,8 @@ def client(ip):
 
 
 teacher, other, ilya, anya = client("10.4.0.1"), client("10.4.0.2"), client("10.4.0.3"), client("10.4.0.4")
-teacher.post("/api/register", json={"role": "teacher", "surname": "Иванова", "name": "Мария", "patronymic": "Петровна", "pw": "x" * 12, "code": "code-1"})
-other.post("/api/register", json={"role": "teacher", "surname": "Ли", "name": "Анна", "pw": "y" * 12, "code": "code-1"})
+teacher.post("/api/register", json={"role": "teacher", "subjects": "Математика", "surname": "Иванова", "name": "Мария", "patronymic": "Петровна", "pw": "x" * 12, "code": "code-1"})
+other.post("/api/register", json={"role": "teacher", "subjects": "Математика", "surname": "Ли", "name": "Анна", "pw": "y" * 12, "code": "code-1"})
 teacher.post("/api/classes", json={"cls": "10А"})
 ilya_id = ilya.post("/api/register", json={"role": "student", "surname": "Петров", "name": "Илья", "cls": "10А", "pw": "pass123"}).get_json()["user"]["id"]
 anya.post("/api/register", json={"role": "student", "surname": "Смирнова", "name": "Аня", "cls": "10А", "pw": "pass123"})

@@ -33,7 +33,7 @@ def student(user):
         solved = sum(1 for t in h["tasks"] if t["solved"])
         if total and solved == total:
             continue  # всё решено — в дедлайнах не нужно
-        deadlines.append({"id": h["id"], "title": h["title"], "due": h["due"], "days_left": _days_left(h["due"]),
+        deadlines.append({"id": h["id"], "title": h["title"], "subject": h["subject"], "due": h["due"], "days_left": _days_left(h["due"]),
                           "solved": solved, "total": total, "extended": h["extended"]})
     deadlines.sort(key=lambda d: (d["due"] is None, d["due"] or ""))
 
@@ -61,13 +61,7 @@ def student(user):
         "favorites": favorites,
         "unread": teacher_chat.unread_count(user),
         "lesson": _lesson_of_day(user),
-        "reminders": _reminders(user),
     }
-
-
-def _reminders(user):
-    import reminders
-    return reminders.safely(reminders.site_reminders, user) or []
 
 
 def _lesson_of_day(user):

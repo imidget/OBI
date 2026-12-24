@@ -259,25 +259,6 @@ def due_reminders(at=None, background=True):
     return sent
 
 
-def site_reminders(user_row):
-    """Для главной ученика: ДЗ со сроком сегодня или завтра, которые ещё не сделаны (если напоминания включены)."""
-    if user_row["role"] != STUDENT or not get_settings(user_row)["remind_deadline"]:
-        return []
-    today = now().date()
-    days = {today.isoformat(): "сегодня", (today + timedelta(days=1)).isoformat(): "завтра"}
-    result = []
-    with connect() as conn:
-        rows = conn.execute("SELECT * FROM homework WHERE cls = ? AND (student_id IS NULL OR student_id = ?)",
-                            (user_row["cls"], user_row["id"])).fetchall()
-        for hw in rows:
-            due, _ = accounts.personal_due(conn, hw, user_row["id"])
-            if due in days:
-                left = _unfinished(conn, hw, user_row["id"])
-                if left > 0:
-                    result.append({"hw_id": hw["id"], "title": hw["title"], "when": days[due], "left": left})
-    return sorted(result, key=lambda r: r["when"] != "сегодня")
-
-
 # ---------- Фоновый поток: сообщения боту и напоминания о сроках ----------
 
 _started = False

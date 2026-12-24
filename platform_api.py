@@ -996,3 +996,61 @@ def parent_child(user, child_id):
         return jsonify({"ok": True, **parents.summary(user, child_id)})
     except AccountError as e:
         return error(str(e), 404)
+
+
+# ---------- Предметы учителя ----------
+
+@bp.get("/api/subjects")
+def subjects_list():
+    """Подсказки для поля «Предмет» (учитель может вписать и свой)."""
+    return jsonify({"ok": True, "subjects": accounts.SUBJECTS})
+
+
+@bp.post("/api/profile/subjects")
+@need(TEACHER)
+def subjects_save(user):
+    try:
+        subjects = accounts.set_subjects(user["id"], (request.get_json(silent=True) or {}).get("subjects"))
+    except AccountError as e:
+        return error(str(e))
+    return jsonify({"ok": True, "subjects": subjects})
+
+
+# ---------- Раздел «Проверка» (учитель) ----------
+
+@bp.get("/api/check/overview")
+@need(TEACHER)
+def check_overview(user):
+    import checking
+    return jsonify({"ok": True, **checking.overview(user)})
+
+
+@bp.get("/api/check/homework")
+@need(TEACHER)
+def check_homework_list(user):
+    import checking
+    try:
+        return jsonify({"ok": True, "homework": checking.class_homework(user, request.args.get("cls", ""),
+                                                                         request.args.get("subject", ""))})
+    except AccountError as e:
+        return error(str(e))
+
+
+@bp.get("/api/check/hw/<int:hw_id>")
+@need(TEACHER)
+def check_homework_students(user, hw_id):
+    import checking
+    try:
+        return jsonify({"ok": True, **checking.homework_students(user, hw_id)})
+    except AccountError as e:
+        return error(str(e), 404)
+
+
+@bp.get("/api/check/hw/<int:hw_id>/student/<int:student_id>")
+@need(TEACHER)
+def check_student_work(user, hw_id, student_id):
+    import checking
+    try:
+        return jsonify({"ok": True, **checking.student_work(user, hw_id, student_id)})
+    except AccountError as e:
+        return error(str(e), 404)

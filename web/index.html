@@ -47,7 +47,8 @@
 <section id="homework"><h1>Домашнее задание</h1>
 <div class="card" id="hwform" hidden style="margin-bottom:14px">
 <div class="row" style="justify-content:flex-start;flex-wrap:wrap;gap:12px"><label>Класс <select id="hwsel" class="fld" style="max-width:200px"></select></label>
-<label>Кому <select id="hwwho" class="fld" style="max-width:260px"><option value="">Всему классу</option></select></label></div>
+<label>Кому <select id="hwwho" class="fld" style="max-width:260px"><option value="">Всему классу</option></select></label>
+<span id="hwsubjbox"></span></div>
 <input class="fld" id="hwt" type="text" placeholder="Название, например: Проценты" aria-label="Название">
 <textarea class="fld" id="hwx" rows="3" placeholder="Описание задания" aria-label="Описание"></textarea>
 <p style="margin:12px 0 4px"><b>Задания из банка</b> <span style="color:var(--mute);font-size:14px">отметьте, что выдать классу</span></p>
@@ -150,6 +151,7 @@
 <div class="card"><h3>Рейтинг класса</h3><div id="cplist"></div></div></div></section>
 <section id="students"><h1>Ученики</h1><div class="card" id="slist"></div></section>
 <section id="gradebook"></section>
+<section id="checking"></section>
 
 </main>
 <script src="script.js"></script>

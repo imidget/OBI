@@ -324,6 +324,11 @@ def _upgrade(conn):
         conn.execute("ALTER TABLE homework ADD COLUMN link TEXT")
     if "student_id" not in hw_columns:  # ДЗ отдельному ученику (пусто — всему классу)
         conn.execute("ALTER TABLE homework ADD COLUMN student_id INTEGER")
+    if "subjects" not in user_columns:   # предметы учителя (JSON-список)
+        conn.execute("ALTER TABLE users ADD COLUMN subjects TEXT")
+    hw_columns = {row[1] for row in conn.execute("PRAGMA table_info(homework)")}
+    if "subject" not in hw_columns:      # предмет домашнего задания
+        conn.execute("ALTER TABLE homework ADD COLUMN subject TEXT")
     sub_columns = {row[1] for row in conn.execute("PRAGMA table_info(submissions)")}
     if "photos" not in sub_columns:  # фото решения к развёрнутому ответу (JSON-список имён)
         conn.execute("ALTER TABLE submissions ADD COLUMN photos TEXT")

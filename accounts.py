@@ -70,6 +70,58 @@ def full_name(row):
     return " ".join(x for x in (row["surname"], row["name"], row["patronymic"]) if x)
 
 
+# ---------- Предметы учителя ----------
+# Подсказки при вводе. Учитель может вписать и свой предмет, которого нет в списке.
+SUBJECTS = ["Математика", "Алгебра", "Геометрия", "Вероятность и статистика", "Русский язык", "Литература",
+            "Литературное чтение", "Английский язык", "Немецкий язык", "Французский язык", "Китайский язык",
+            "История", "Обществознание", "География", "Биология", "Химия", "Физика", "Информатика",
+            "Окружающий мир", "Основы безопасности и защиты Родины", "Физическая культура", "Музыка",
+            "Изобразительное искусство", "Труд (технология)", "Родной язык", "Астрономия", "Экономика", "Право",
+            "Индивидуальный проект"]
+SUBJECT_PATTERN = re.compile(r"^[A-Za-zА-Яа-яЁё0-9][A-Za-zА-Яа-яЁё0-9 ().,+\-]{0,59}$")
+MAX_SUBJECTS = 6
+
+
+def clean_subject(value):
+    """Один предмет: пробелы схлопываются, первая буква заглавная. Пусто — None."""
+    s = " ".join(str(value or "").split())
+    if not s:
+        return None
+    if not SUBJECT_PATTERN.match(s):
+        raise AccountError("Название предмета — буквы и цифры, до 60 символов.")
+    known = {k.lower(): k for k in SUBJECTS}
+    return known.get(s.lower(), s[0].upper() + s[1:])
+
+
+def clean_subjects(raw):
+    """Список предметов из списка или строки «Алгебра, Геометрия». Повторы убираются."""
+    parts = raw if isinstance(raw, list) else re.split(r"[,;\n]", str(raw or ""))
+    result = []
+    for p in parts:
+        s = clean_subject(p)
+        if s and s.lower() not in {x.lower() for x in result}:
+            result.append(s)
+    if len(result) > MAX_SUBJECTS:
+        raise AccountError(f"Не больше {MAX_SUBJECTS} предметов.")
+    return result
+
+
+def subjects_of(row):
+    try:
+        return json.loads(row["subjects"] or "[]") if row is not None and "subjects" in row.keys() else []
+    except ValueError:
+        return []
+
+
+def set_subjects(teacher_id, raw):
+    subjects = clean_subjects(raw)
+    if not subjects:
+        raise AccountError("Укажите хотя бы один предмет.")
+    with connect() as conn:
+        conn.execute("UPDATE users SET subjects = ? WHERE id = ?", (json.dumps(subjects, ensure_ascii=False), teacher_id))
+    return subjects
+
+
 def public_user(row):
     """Что о пользователе можно отдать в браузер (без хэша пароля)."""
     if row is None:
@@ -80,6 +132,8 @@ def public_user(row):
                     emoji=row["emoji"] or "", photo=bool(row["photo"]))
     else:
         user.update(surname=row["surname"], name=row["name"], patronymic=row["patronymic"] or "")
+        if row["role"] == TEACHER:
+            user["subjects"] = subjects_of(row)
     user["must_change"] = bool(row["must_change"])
     return user
 
@@ -138,7 +192,10 @@ def register(role, data):
         if patronymic and not NAME_PATTERN.match(patronymic):
             raise AccountError("Отчество — только буквы, до 40 символов.")
         key = teacher_key(surname, name, patronymic)
-        fields = {"cls": None, "patronymic": patronymic or None}
+        subjects = clean_subjects(data.get("subjects"))
+        if not subjects:
+            raise AccountError("Укажите предмет, который вы ведёте.")
+        fields = {"cls": None, "patronymic": patronymic or None, "subjects": json.dumps(subjects, ensure_ascii=False)}
     elif role == PARENT:
         import parents
         parents.check_code(data.get("code"))  # родитель регистрируется только с кодом от ребёнка
@@ -166,10 +223,10 @@ def register(role, data):
         if exists:
             raise AccountError("Такой аккаунт уже есть. Перейдите во вкладку «Вход».")
         cur = conn.execute(
-            "INSERT INTO users (role, key, surname, name, patronymic, cls, pw_hash, created) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO users (role, key, surname, name, patronymic, cls, pw_hash, created, subjects) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (role, key, surname, name, fields["patronymic"], fields["cls"],
-             generate_password_hash(password), datetime.now().isoformat(timespec="seconds")),
+             generate_password_hash(password), datetime.now().isoformat(timespec="seconds"), fields.get("subjects")),
         )
         new_id = cur.lastrowid
     if role == PARENT:
@@ -312,6 +369,7 @@ def add_homework(teacher_id, data):
     if not tasks and not text:
         raise AccountError("Отметьте задания из банка или напишите описание.")
     _check_due(due)
+    subject = _homework_subject(teacher_id, data.get("subject"))
     student_id = data.get("student_id") or None
     if student_id:  # ДЗ отдельному ученику — он должен быть из этого класса
         student = get_user(int(student_id))
@@ -320,25 +378,48 @@ def add_homework(teacher_id, data):
         student_id = student["id"]
     with connect() as conn:
         conn.execute(
-            "INSERT INTO homework (cls, title, text, due, tasks, created_by, created, link, student_id) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO homework (cls, title, text, due, tasks, created_by, created, link, student_id, subject) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (cls, title, text, due, json.dumps(tasks, ensure_ascii=False), teacher_id,
-             datetime.now().isoformat(timespec="seconds"), link, student_id),
+             datetime.now().isoformat(timespec="seconds"), link, student_id, subject),
         )
 
 
+def _homework_subject(teacher_id, wanted):
+    """Предмет ДЗ — один из предметов учителя. Если предмет у учителя один, он подставляется сам."""
+    mine = subjects_of(get_user(teacher_id))
+    if not mine:
+        return clean_subject(wanted)  # старый аккаунт без предметов — как указано (или без предмета)
+    if not wanted:
+        if len(mine) == 1:
+            return mine[0]
+        raise AccountError("Выберите предмет задания.")
+    s = clean_subject(wanted)
+    match = next((m for m in mine if m.lower() == (s or "").lower()), None)
+    if match is None:
+        raise AccountError("Это не ваш предмет. Добавить предмет можно в «Профиле».")
+    return match
+
+
 def update_homework(hw_id, data):
-    """Учитель исправляет выданное ДЗ: название, описание, срок, ссылку. Сами задания не меняются,
-    чтобы не испортить уже проверенные ответы."""
-    title = (data.get("title") or "").strip()[:200]
-    if not title:
-        raise AccountError("Введите название задания.")
-    text = (data.get("text") or "").strip()[:5000]
-    due = _check_due((data.get("due") or "").strip())
-    link = _clean_link(data.get("link"))
+    """Учитель исправляет выданное ДЗ: название, описание, срок, ссылку — то, что пришло.
+    Сами задания не меняются, чтобы не испортить уже проверенные ответы."""
+    fields = {}
+    if "title" in data:
+        title = (data.get("title") or "").strip()[:200]
+        if not title:
+            raise AccountError("Введите название задания.")
+        fields["title"] = title
+    if "text" in data:
+        fields["text"] = (data.get("text") or "").strip()[:5000]
+    if "due" in data:
+        fields["due"] = _check_due((data.get("due") or "").strip())
+    if "link" in data:
+        fields["link"] = _clean_link(data.get("link"))
+    if not fields:
+        return
     with connect() as conn:
-        conn.execute("UPDATE homework SET title = ?, text = ?, due = ?, link = ? WHERE id = ?",
-                     (title, text, due, link, hw_id))
+        conn.execute(f"UPDATE homework SET {', '.join(k + ' = ?' for k in fields)} WHERE id = ?", (*fields.values(), hw_id))
 
 
 def delete_homework(hw_id):
@@ -366,6 +447,9 @@ def list_homework(cls, with_answers, user_id=None):
         else:
             rows = conn.execute("SELECT h.*, u.surname AS s_surname, u.name AS s_name FROM homework h "
                                 "LEFT JOIN users u ON u.id = h.student_id WHERE h.cls = ? ORDER BY h.id DESC", (cls,)).fetchall()
+        teacher_ids = {r["created_by"] for r in rows if r["created_by"]}
+        teacher_names = {t["id"]: full_name(t) for t in conn.execute(
+            f"SELECT * FROM users WHERE id IN ({','.join('?' * len(teacher_ids))})", tuple(teacher_ids))} if teacher_ids else {}
         solved, dues, subs = set(), {}, {}
         if user_id:
             solved = {(r["hw_id"], r["idx"]) for r in conn.execute(
@@ -389,7 +473,9 @@ def list_homework(cls, with_answers, user_id=None):
                 view.append(item)
             tasks = view
         item = {"id": r["id"], "title": r["title"], "text": r["text"], "due": r["due"], "tasks": tasks,
-                "link": r["link"], "personal": r["student_id"] is not None}
+                "link": r["link"], "personal": r["student_id"] is not None,
+                "subject": r["subject"] or "", "teacher": teacher_names.get(r["created_by"], ""),
+                "teacher_id": r["created_by"], "created": r["created"]}
         if user_id:
             item["due"], item["extended"] = dues[r["id"]]
         elif r["student_id"]:
@@ -529,10 +615,10 @@ def copy_homework(teacher_id, hw_id, to_cls):
             raise AccountError("Задание не найдено.")
         if hw["cls"] == to_cls:
             raise AccountError("Выберите другой класс.")
-        conn.execute("INSERT INTO homework (cls, title, text, due, tasks, created_by, created, link, student_id) "
-                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)",
+        conn.execute("INSERT INTO homework (cls, title, text, due, tasks, created_by, created, link, student_id, subject) "
+                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)",
                      (to_cls, hw["title"], hw["text"], hw["due"], hw["tasks"], teacher_id,
-                      datetime.now().isoformat(timespec="seconds"), hw["link"]))
+                      datetime.now().isoformat(timespec="seconds"), hw["link"], hw["subject"]))
     return to_cls, hw["title"], hw["due"]
 
 
