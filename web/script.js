@@ -356,7 +356,7 @@ async function enter(user) {
   cur = { r: user.role, user };
   document.body.classList.remove('auth');
   loadSettings(); // тема и уведомления — с сервера, одинаковые на всех устройствах
-  loadBank(); // условия заданий (учителю — с ответами)
+  if (user.role != 'parent') loadBank(); // условия заданий (учителю — с ответами); родителю банк не нужен
   buildNav(user.role);
   if (user.role == 'parent') {
     hello.textContent = 'Добрый день, ' + [user.name, user.patronymic].filter(Boolean).join(' ');

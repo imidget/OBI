@@ -3,6 +3,7 @@
 Каждый тест запускается отдельной программой, а в конце печатается сводка.
 Тесты аккаунтов, сервера и админки работают на временной базе и настоящие данные не трогают.
 run_tests.py спрашивает GigaChat: без интернета или ключа часть его кейсов не пройдёт.
+test_pages.py открывает сайт в браузере (нужен Playwright); без него набор помечается ⏭ «пропущено».
 """
 
 import re
@@ -29,6 +30,7 @@ TESTS = [
     ("Резервные копии", "test_backup.py"),
     ("Предметы учителя", "test_subjects.py"),
     ("Раздел «Проверка»", "test_checking.py"),
+    ("Страницы в браузере: ученик, учитель, родитель", "test_pages.py"),
     ("Бот: 21 кейс (нужен GigaChat)", "run_tests.py"),
 ]
 
@@ -59,8 +61,11 @@ if __name__ == "__main__":
         proc = subprocess.run([sys.executable, script], capture_output=True, text=True, timeout=900)
         out = proc.stdout + proc.stderr
         bad = failed(proc.stdout, proc.returncode)
-        results.append((title, bad, summary_line(proc.stdout) or out.strip().splitlines()[-1:] or ["нет вывода"],
-                        time.time() - start))
+        skipped = "ПРОПУЩЕНО" in proc.stdout
+        line = summary_line(proc.stdout) or out.strip().splitlines()[-1:] or ["нет вывода"]
+        if skipped:  # например, не установлен браузер для тестов страниц — это не ошибка проекта
+            line = next(l for l in proc.stdout.splitlines() if l.startswith("ПРОПУЩЕНО"))
+        results.append((title, "skip" if skipped else bad, line, time.time() - start))
         if bad:  # показываем, что именно не прошло
             for line in proc.stdout.splitlines():
                 if "FAIL" in line or line.lstrip().startswith("!") or "НЕ " in line:
@@ -72,8 +77,8 @@ if __name__ == "__main__":
     for title, bad, line, seconds in results:
         if isinstance(line, list):
             line = line[0] if line else ""
-        print(f"{'❌' if bad else '✅'} {title}: {line}  ({seconds:.0f} с)")
-    total_bad = sum(bad for _, bad, _, _ in results)
+        print(f"{'⏭' if bad == 'skip' else '❌' if bad else '✅'} {title}: {line}  ({seconds:.0f} с)")
+    total_bad = sum(1 for _, bad, _, _ in results if bad is True)
     print("=" * 60)
     print("Всё прошло!" if not total_bad else f"Есть проблемы в {total_bad} из {len(results)} наборов тестов.")
     sys.exit(1 if total_bad else 0)
