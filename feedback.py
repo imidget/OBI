@@ -6,8 +6,9 @@
 """
 
 import os
-from datetime import datetime, timedelta
+from datetime import timedelta
 
+from clock import now, now_iso
 from db import connect
 
 DIALOG_DAYS = int(os.getenv("DIALOG_DAYS", "30"))  # сколько дней храним диалоги
@@ -21,7 +22,7 @@ def save_dialog(case_id, question, reply, category, action, gap):
         conn.execute(
             "INSERT OR REPLACE INTO dialogs (case_id, created, question, reply, category, action, gap) "
             "VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (case_id, datetime.now().isoformat(timespec="seconds"), question[:1000], reply[:3000],
+            (case_id, now_iso(), question[:1000], reply[:3000],
              category, action, int(bool(gap))),
         )
     _saves += 1
@@ -30,7 +31,7 @@ def save_dialog(case_id, question, reply, category, action, gap):
 
 
 def delete_old():
-    border = (datetime.now() - timedelta(days=DIALOG_DAYS)).isoformat(timespec="seconds")
+    border = (now() - timedelta(days=DIALOG_DAYS)).isoformat(timespec="seconds")
     with connect() as conn:
         conn.execute("DELETE FROM dialogs WHERE created < ?", (border,))
 
@@ -46,7 +47,7 @@ def rate(case_id, rating):
 
 def quality_report(days=30):
     """Данные для страницы качества: сводка, ответы с 👎, частые вопросы без ответа."""
-    border = (datetime.now() - timedelta(days=days)).isoformat(timespec="seconds")
+    border = (now() - timedelta(days=days)).isoformat(timespec="seconds")
     with connect() as conn:
         row = conn.execute(
             "SELECT COUNT(*) AS total, SUM(rating = 1) AS up, SUM(rating = -1) AS down, SUM(gap) AS gaps "

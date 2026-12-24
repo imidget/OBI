@@ -25,6 +25,8 @@ import db  # noqa: E402
 from accounts import MOSCOW  # noqa: E402
 import journal  # noqa: E402
 
+server.accounts.check_class_code = lambda cls, code: None  # код класса проверяет test_roster.py
+
 journal.LOG_FILE = os.path.join(TMP, "logs", "journal.jsonl")  # настоящий журнал проекта тест не трогает
 os.makedirs(os.path.dirname(journal.LOG_FILE), exist_ok=True)
 with open(journal.LOG_FILE, "w") as f:

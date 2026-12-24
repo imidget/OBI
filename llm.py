@@ -28,6 +28,26 @@ TOTAL_LIMIT = 14    # секунд на всё вместе с повтором:
 MIN_RETRY_TIME = 4  # повторяем запрос, только если до конца лимита осталось хотя бы столько
 RETRY_STATUSES = {429, 500, 502, 503, 504}  # временные ошибки сервера: имеет смысл повторить
 
+# Сколько вопросов GigaChat обрабатывает одновременно. Каждый ждёт до 14 секунд и занимает поток сервера,
+# поэтому их число ограничено: иначе несколько медленных ответов остановили бы весь сайт.
+# У ключа для физлиц Сбер разрешает 1 запрос одновременно, у юрлиц и ИП — 10 (берём 8, с запасом).
+# https://developers.sber.ru/docs/ru/gigachat/limitations
+
+
+def _parallel():
+    try:
+        value = int(os.getenv("GIGACHAT_PARALLEL", ""))
+    except ValueError:
+        value = 0
+    return value if value > 0 else (1 if SCOPE == "GIGACHAT_API_PERS" else 8)
+
+
+PARALLEL = _parallel()
+QUEUE = 3        # ещё столько вопросов могут подождать своей очереди
+QUEUE_WAIT = 5   # но не дольше 5 секунд
+_slots = threading.BoundedSemaphore(PARALLEL)
+_line = threading.BoundedSemaphore(PARALLEL + QUEUE)
+
 TEMPERATURE = float(os.getenv("GIGACHAT_TEMPERATURE", "0.1"))  # чем меньше, тем меньше «фантазии»
 TOP_P = float(os.getenv("GIGACHAT_TOP_P", "0.1"))  # берём только самые вероятные слова: ответы стабильнее
 
@@ -41,6 +61,10 @@ _http = requests.Session()
 
 class LLMError(Exception):
     """Нейросеть недоступна или ответила с ошибкой."""
+
+
+class LLMBusy(LLMError):
+    """Слишком много вопросов сразу: в GigaChat этот вопрос не отправлялся."""
 
 
 def get_token():
@@ -94,8 +118,23 @@ def ask_llm(system_prompt, user_message):
 
     При коротком сбое (обрыв связи, перегрузка сервера, устаревший токен) делает
     ещё одну попытку, если укладывается в общий лимит времени. Иначе — LLMError.
+    Если вопросов слишком много, сразу или после короткого ожидания поднимает LLMBusy.
     """
-    deadline = time.time() + TOTAL_LIMIT
+    deadline = time.time() + TOTAL_LIMIT   # ожидание в очереди тоже входит в лимит
+    if not _line.acquire(blocking=False):
+        raise LLMBusy("слишком много вопросов сразу")
+    try:
+        if not _slots.acquire(timeout=QUEUE_WAIT):
+            raise LLMBusy("не дождались очереди")
+        try:
+            return _ask_with_retry(system_prompt, user_message, deadline)
+        finally:
+            _slots.release()
+    finally:
+        _line.release()
+
+
+def _ask_with_retry(system_prompt, user_message, deadline):
     last_error = None
     for attempt in (1, 2):
         time_left = deadline - time.time()

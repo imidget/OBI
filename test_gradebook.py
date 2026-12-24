@@ -14,6 +14,9 @@ import server  # noqa: E402
 from accounts import MOSCOW  # noqa: E402
 from db import connect  # noqa: E402
 
+server.accounts.check_class_code = lambda cls, code: None  # код класса проверяет test_roster.py
+server.accounts.request_teacher_class = server.accounts.add_teacher_class  # подтверждение классов проверяет test_approval.py
+
 passed = failed = 0
 
 

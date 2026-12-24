@@ -17,7 +17,8 @@ import hashlib
 import json
 import os
 import threading
-from datetime import datetime
+
+from clock import now_iso
 
 # Журнал лежит в папке logs рядом с этим файлом
 LOG_DIR = os.path.join(os.path.dirname(__file__), "logs")
@@ -85,7 +86,7 @@ def log_event(case_id, activity, category=None, action=None, handoff_to=None):
     os.makedirs(LOG_DIR, exist_ok=True)  # создаём папку logs, если её ещё нет
 
     record = {
-        "timestamp": datetime.now().isoformat(timespec="milliseconds"),
+        "timestamp": now_iso("milliseconds"),
         "case_id": case_id,
         "activity": activity,
         "category": category,

@@ -5,6 +5,8 @@
 Чтобы добавить задание, допишите строку в список BANK: (тема, условие, ответ, решение).
 """
 
+import answers
+
 BANK = [
     ("Алгебра", "Найдите значение выражения (3,6 − 1,2) · 2,5 : 0,4.", "15",
      "Сначала скобки: 2,4 · 2,5 = 6, затем 6 : 0,4 = 15."),
@@ -38,7 +40,6 @@ def check_practice(idx, answer):
     if not 0 <= idx < len(BANK):
         return None
     _, _, right, solution = BANK[idx]
-    given = str(answer or "").replace(",", ".").strip()
-    if given == right.replace(",", ".").strip():
+    if answers.same(answer, right):
         return {"correct": True, "solution": solution}
     return {"correct": False, "hint": solution.split(".")[0].split(":")[0]}

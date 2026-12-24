@@ -4,7 +4,7 @@
 зарегистрироваться учителем, подсмотреть ответы к ДЗ или поменять себе баллы.
 Теперь браузер только показывает данные, а решает всё сервер:
 - пароли хранятся как хэши (scrypt), сравниваются на сервере;
-- учителем можно зарегистрироваться только с кодом приглашения из .env;
+- учителем можно зарегистрироваться только с кодом приглашения из .env, учеником — с кодом класса;
 - ученик получает задания БЕЗ ответов, проверка и баллы — на сервере.
 """
 
@@ -14,13 +14,13 @@ import os
 import re
 import secrets
 from datetime import datetime, timedelta
-from zoneinfo import ZoneInfo
 
 from werkzeug.security import check_password_hash, generate_password_hash
 
+import answers
+from clock import MOSCOW, now_iso
 from db import connect
 
-MOSCOW = ZoneInfo("Europe/Moscow")
 STUDENT, TEACHER, PARENT = "student", "teacher", "parent"
 MIN_PASSWORD = {STUDENT: 6, TEACHER: 10, PARENT: 8}
 MAX_CLASS_SIZE = 40  # не больше 40 учеников в одном классе
@@ -172,6 +172,12 @@ def set_invite_code(value):
 
 # ---------- Регистрация и вход ----------
 
+def check_class_code(cls, code):
+    """Подходит ли код к классу (иначе — roster.WrongClassCode)."""
+    import roster
+    roster.check_code(cls, code)
+
+
 def register(role, data):
     """Создаёт аккаунт. Возвращает строку пользователя или поднимает AccountError."""
     password = data.get("pw") or ""
@@ -180,6 +186,7 @@ def register(role, data):
         raise AccountError("Фамилия и имя — только буквы, до 40 символов.")
     if role == STUDENT:
         cls = normalize_class(data.get("cls"))
+        check_class_code(cls, data.get("code"))  # код класса даёт учитель: посторонний в класс не попадёт
         key = student_key(surname, name, cls)
         fields = {"cls": cls, "patronymic": None}
     elif role == TEACHER:
@@ -220,13 +227,16 @@ def register(role, data):
             if size >= MAX_CLASS_SIZE:
                 raise AccountError(f"В классе {fields['cls']} уже {MAX_CLASS_SIZE} учеников — это максимум. "
                                    "Проверьте класс или обратитесь к учителю.")
+        if exists and role == STUDENT:
+            raise AccountError(f"В {fields['cls']} уже есть {surname} {name}. Если это вы — перейдите во вкладку «Вход». "
+                               "Если вы тёзка, впишите в поле «Имя» имя и отчество.")
         if exists:
             raise AccountError("Такой аккаунт уже есть. Перейдите во вкладку «Вход».")
         cur = conn.execute(
             "INSERT INTO users (role, key, surname, name, patronymic, cls, pw_hash, created, subjects) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (role, key, surname, name, fields["patronymic"], fields["cls"],
-             generate_password_hash(password), datetime.now().isoformat(timespec="seconds"), fields.get("subjects")),
+             generate_password_hash(password), now_iso(), fields.get("subjects")),
         )
         new_id = cur.lastrowid
     if role == PARENT:
@@ -323,22 +333,34 @@ def points_for(due, now=None):
 LINK_PATTERN = re.compile(r"^https://[^\s<>\"']{4,500}$")
 
 
+def fit(text, limit, what):
+    """Текст без пробелов по краям. Слишком длинный — понятная ошибка: раньше конец молча отрезался."""
+    text = str(text or "").strip()
+    if len(text) > limit:
+        nice = f"{limit:,}".replace(",", " ")
+        raise AccountError(f"{what}: слишком длинный текст ({len(text)} символов), можно не больше {nice}.")
+    return text
+
+
 def _clean_tasks(tasks):
     """Задания ДЗ. type "number" — ответ проверяется автоматически, "text" — развёрнутый, проверяет учитель."""
     clean = []
-    for t in tasks or []:
+    for n, t in enumerate(tasks or [], 1):
         if not isinstance(t, dict):
             continue
         q, a = str(t.get("q", "")).strip(), str(t.get("a", "")).strip()
         kind = "text" if t.get("type") == "text" else "number"
         if q and (a or kind == "text"):
-            item = {"q": q[:2000], "a": a[:100] if kind == "number" else "", "s": str(t.get("s", "")).strip()[:2000],
+            item = {"q": fit(q, 2000, f"Задание {n}"), "a": a[:100] if kind == "number" else "",
+                    "s": fit(t.get("s"), 2000, f"Решение к заданию {n}"),
                     "type": kind}
             if t.get("img"):
                 import images
                 item["img"] = images.check_task_image(str(t["img"]))
             clean.append(item)
-    return clean[:50]
+    if len(clean) > 50:
+        raise AccountError("Не больше 50 заданий в одном ДЗ.")
+    return clean
 
 
 def _clean_link(link):
@@ -360,7 +382,7 @@ def _check_due(due):
 def add_homework(teacher_id, data):
     cls = normalize_class(data.get("cls"))
     title = (data.get("title") or "").strip()[:200]
-    text = (data.get("text") or "").strip()[:5000]
+    text = fit(data.get("text"), 5000, "Описание")
     due = (data.get("due") or "").strip()
     tasks = _clean_tasks(data.get("tasks"))
     link = _clean_link(data.get("link"))
@@ -377,12 +399,12 @@ def add_homework(teacher_id, data):
             raise AccountError("Ученик не из этого класса.")
         student_id = student["id"]
     with connect() as conn:
-        conn.execute(
+        return conn.execute(
             "INSERT INTO homework (cls, title, text, due, tasks, created_by, created, link, student_id, subject) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (cls, title, text, due, json.dumps(tasks, ensure_ascii=False), teacher_id,
-             datetime.now().isoformat(timespec="seconds"), link, student_id, subject),
-        )
+             now_iso(), link, student_id, subject),
+        ).lastrowid
 
 
 def _homework_subject(teacher_id, wanted):
@@ -415,7 +437,7 @@ def update_homework(hw_id, data):
             raise AccountError("Введите название задания.")
         fields["title"] = title
     if "text" in data:
-        fields["text"] = (data.get("text") or "").strip()[:5000]
+        fields["text"] = fit(data.get("text"), 5000, "Описание")
     if "due" in data:
         fields["due"] = _check_due((data.get("due") or "").strip())
     if "link" in data:
@@ -482,10 +504,23 @@ def list_homework(cls, with_answers, user_id=None):
                 "teacher_id": r["created_by"], "created": r["created"]}
         if user_id:
             item["due"], item["extended"] = dues[r["id"]]
+            item.update(_student_grade(r, tasks, item["due"], user_id))
         elif r["student_id"]:
             item["for_student"] = {"id": r["student_id"], "name": f"{r['s_surname']} {r['s_name']}"}
         result.append(item)
     return result
+
+
+def _student_grade(hw, tasks, due, user_id):
+    """Оценка ученика за ДЗ (ручная или по порогам), когда работа закончена."""
+    import grading
+    total, done = len(tasks), sum(1 for t in tasks if t["solved"])
+    pending = sum(1 for t in tasks if t.get("status") == "pending" and not t["solved"])
+    overdue = bool(due) and due < datetime.now(MOSCOW).date().isoformat()
+    with connect() as conn:
+        mg = grading.manual(conn, "hw", hw["id"], user_id)
+    g = grading.homework_grade(done, total, pending, overdue, mg, grading.scale(hw["created_by"]))
+    return {"grade": g["grade"], "grade_manual": g["manual"]}
 
 
 def check_answer(user_row, hw_id, idx, answer):
@@ -500,9 +535,7 @@ def check_answer(user_row, hw_id, idx, answer):
         task = tasks[idx]
         if task.get("type") == "text":
             raise AccountError("Это задание с развёрнутым ответом — его проверяет учитель.")
-        given = str(answer or "").replace(",", ".").strip()
-        expected = task["a"].replace(",", ".").strip()
-        if given != expected:
+        if not answers.same(answer, task["a"]):
             hint = task["s"].split(".")[0].split(":")[0] if task["s"] else ""
             return {"correct": False, "hint": hint}
 
@@ -513,14 +546,14 @@ def check_answer(user_row, hw_id, idx, answer):
             pts_for_task = points_for(personal_due(conn, hw, user_row["id"])[0])
             cur = conn.execute("INSERT OR IGNORE INTO solved VALUES (?, ?, ?, ?, ?)",
                                (user_row["id"], hw_id, idx, pts_for_task,
-                                datetime.now().isoformat(timespec="seconds")))
+                                now_iso()))
             already = cur.rowcount == 0
             awarded = 0 if already else pts_for_task
             if awarded:
                 conn.execute("UPDATE users SET pts = pts + ? WHERE id = ?", (awarded, user_row["id"]))
                 conn.execute("INSERT INTO points_log (user_id, delta, reason, created) VALUES (?, ?, ?, ?)",
                              (user_row["id"], awarded, f"Домашнее задание «{hw['title']}», задание {idx + 1}",
-                              datetime.now().isoformat(timespec="seconds")))
+                              now_iso()))
             conn.execute("COMMIT")
         except Exception:
             conn.execute("ROLLBACK")
@@ -566,7 +599,52 @@ def teaches(teacher_id, cls):
                             (teacher_id, cls)).fetchone() is not None
 
 
+def request_teacher_class(teacher_id, cls):
+    """Учитель просит добавить класс. Доступ к ученикам появится, когда заявку подтвердит администратор."""
+    cls = normalize_class(cls)
+    if teaches(teacher_id, cls):
+        return cls
+    with connect() as conn:
+        count = conn.execute("SELECT (SELECT COUNT(*) FROM teacher_classes WHERE teacher_id = ?) + "
+                             "(SELECT COUNT(*) FROM class_requests WHERE teacher_id = ?)", (teacher_id, teacher_id)).fetchone()[0]
+        if count >= 40:
+            raise AccountError("Слишком много классов: не больше 40.")
+        conn.execute("INSERT OR IGNORE INTO class_requests VALUES (?, ?, ?)", (teacher_id, cls, now_iso()))
+    return cls
+
+
+def pending_classes(teacher_id):
+    """Классы, которые ждут подтверждения администратора."""
+    with connect() as conn:
+        rows = conn.execute("SELECT cls FROM class_requests WHERE teacher_id = ?", (teacher_id,)).fetchall()
+    return sorted((r["cls"] for r in rows), key=_class_order)
+
+
+def answer_class_request(teacher_id, cls, approve):
+    """Администратор подтверждает или отклоняет заявку. False — такой заявки уже нет (учитель передумал)."""
+    with connect() as conn:
+        found = conn.execute("DELETE FROM class_requests WHERE teacher_id = ? AND cls = ?", (teacher_id, cls)).rowcount == 1
+    if found and approve:
+        add_teacher_class(teacher_id, cls)
+    return found
+
+
+def can_manage(teacher_id, created_by, cls):
+    """Может ли учитель изменить или удалить ДЗ, урок или тему: только автор.
+    Если автора больше нет или он не ведёт этот класс — любой учитель класса, чтобы задание не осталось без хозяина."""
+    if not teaches(teacher_id, cls):
+        return False
+    return created_by == teacher_id or not created_by or not teaches(created_by, cls)
+
+
+def must_manage(teacher_id, created_by, cls, what):
+    if not can_manage(teacher_id, created_by, cls):
+        author = get_user(created_by)
+        raise AccountError(f"Изменить или удалить {what} может только автор: {full_name(author)}.")
+
+
 def add_teacher_class(teacher_id, cls):
+    """Закрепляет класс за учителем сразу (так делает администратор; учитель — через request_teacher_class)."""
     cls = normalize_class(cls)
     with connect() as conn:
         count = conn.execute("SELECT COUNT(*) FROM teacher_classes WHERE teacher_id = ?", (teacher_id,)).fetchone()[0]
@@ -578,8 +656,8 @@ def add_teacher_class(teacher_id, cls):
 
 def remove_teacher_class(teacher_id, cls):
     with connect() as conn:
-        conn.execute("DELETE FROM teacher_classes WHERE teacher_id = ? AND cls = ?",
-                     (teacher_id, normalize_class(cls)))
+        for table in ("teacher_classes", "class_requests"):
+            conn.execute(f"DELETE FROM {table} WHERE teacher_id = ? AND cls = ?", (teacher_id, normalize_class(cls)))
 
 
 def class_teachers(cls):
@@ -609,7 +687,7 @@ def teaches_student(teacher_id, student_id):
 
 def copy_homework(teacher_id, hw_id, to_cls):
     """Копия ДЗ для другого своего класса: название, описание, срок, задания (с картинками).
-    Личное ДЗ копируется как задание всему классу. Возвращает (класс, название, срок)."""
+    Личное ДЗ копируется как задание всему классу. Возвращает (класс, название, срок, id копии)."""
     if not teaches(teacher_id, to_cls or ""):
         raise AccountError("Этот класс не закреплён за вами.")
     to_cls = normalize_class(to_cls)
@@ -619,11 +697,16 @@ def copy_homework(teacher_id, hw_id, to_cls):
             raise AccountError("Задание не найдено.")
         if hw["cls"] == to_cls:
             raise AccountError("Выберите другой класс.")
-        conn.execute("INSERT INTO homework (cls, title, text, due, tasks, created_by, created, link, student_id, subject) "
+        new_id = conn.execute("INSERT INTO homework (cls, title, text, due, tasks, created_by, created, link, student_id, subject) "
                      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)",
                      (to_cls, hw["title"], hw["text"], hw["due"], hw["tasks"], teacher_id,
-                      datetime.now().isoformat(timespec="seconds"), hw["link"], hw["subject"]))
-    return to_cls, hw["title"], hw["due"]
+                      now_iso(), hw["link"], hw["subject"])).lastrowid
+    return to_cls, hw["title"], hw["due"], new_id
+
+
+def homework_row(hw_id):
+    with connect() as conn:
+        return conn.execute("SELECT * FROM homework WHERE id = ?", (hw_id,)).fetchone()
 
 
 def homework_class(hw_id):
@@ -715,7 +798,7 @@ def review_submission(teacher_row, student_id, hw_id, idx, accept, comment):
             raise AccountError("Ответ не найден.")
         if sub["status"] != "pending":
             raise AccountError("Этот ответ уже проверен.")
-        now = datetime.now().isoformat(timespec="seconds")
+        now = now_iso()
         conn.execute("BEGIN IMMEDIATE")
         try:
             awarded = 0

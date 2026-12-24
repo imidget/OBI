@@ -7,10 +7,10 @@
 Сообщения хранятся в базе SQLite (db.py), таблица messages.
 """
 
-from datetime import datetime
 
 import accounts
 from accounts import AccountError, STUDENT, TEACHER
+from clock import now_iso
 from db import connect
 
 MAX_LENGTH = 2000
@@ -35,7 +35,7 @@ def _check_pair(student_id, teacher_id):
 def _insert(conn, student_id, teacher_id, sender_id, role, text):
     conn.execute(
         "INSERT INTO messages (student_id, teacher_id, sender_id, from_role, text, created) VALUES (?, ?, ?, ?, ?, ?)",
-        (student_id, teacher_id, sender_id, role, text, datetime.now().isoformat(timespec="seconds")))
+        (student_id, teacher_id, sender_id, role, text, now_iso()))
 
 
 def _clean(text):

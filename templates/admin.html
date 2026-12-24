@@ -23,6 +23,24 @@
   </div>
   {% endif %}
 
+  {% if requests %}
+  <div class="card" id="requests" style="margin-top:18px;overflow-x:auto;border-color:var(--sage-d)">
+    <h2 style="margin-top:0">Учителя просят добавить классы: {{ requests|length }}</h2>
+    <p>Пока вы не подтвердите, учитель не видит учеников этого класса. Подтверждайте только тех, кто действительно его ведёт.</p>
+    <table>
+      <tr><th>Учитель</th><th>Предметы</th><th>Класс</th><th>В классе</th><th>Когда</th><th></th></tr>
+      {% for r in requests %}
+      <tr>
+        <td>{{ r.name }}</td><td>{{ r.subjects or "—" }}</td><td><b>{{ r.cls }}</b></td>
+        <td>учеников: {{ r.students }}{% if r.teachers %}<br>ведут: {{ r.teachers }}{% endif %}</td>
+        <td style="white-space:nowrap">{{ r.asked }}</td>
+        <td><form method="post" action="/admin/class" style="display:flex;gap:6px;justify-content:flex-end"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="teacher_id" value="{{ r.teacher_id }}"><input type="hidden" name="cls" value="{{ r.cls }}"><button class="btn" name="action" value="approve">Подтвердить</button><button class="btn alt" name="action" value="reject">Отклонить</button></form></td>
+      </tr>
+      {% endfor %}
+    </table>
+  </div>
+  {% endif %}
+
   <div class="grid" style="margin:18px 0">
     <div class="card"><h3>{{ stats.students }}</h3><p>учеников</p></div>
     <div class="card"><h3>{{ stats.parents }}</h3><p>родителей</p></div>
@@ -57,7 +75,10 @@
       <tr>
         <td>{{ t.name }}</td>
         <td>{{ t.subjects or "—" }}</td>
-        <td>{{ t.classes|join(", ") or "—" }}</td>
+        <td>{{ t.classes|join(", ") or "—" }}{% if t.classes %}
+          <details><summary class="meta" style="cursor:pointer">убрать класс…</summary>
+            <form method="post" action="/admin/class" style="display:flex;gap:6px;margin-top:6px"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="teacher_id" value="{{ t.id }}"><select class="fld" name="cls" aria-label="Класс" style="width:auto;margin:0">{% for c in t.classes %}<option>{{ c }}</option>{% endfor %}</select><button class="btn alt" name="action" value="remove">Убрать</button></form>
+          </details>{% endif %}</td>
         <td style="white-space:nowrap">{{ t.created }}</td>
         <td style="text-align:right">
           <form method="post" action="/admin/reset" style="display:inline"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="user_id" value="{{ t.id }}"><button class="btn alt">Сбросить пароль</button></form>
@@ -87,6 +108,10 @@
           <td>{{ s.surname }} {{ s.name }}{% if s.role == 'parent' %} {{ s.patronymic or '' }}{% endif %}</td><td>{{ s.cls if s.role == 'student' else 'родитель' }}</td><td>{{ s.pts if s.role == 'student' else '—' }}</td><td style="white-space:nowrap">{{ s.created[:10] }}</td>
           <td style="text-align:right">
             <form method="post" action="/admin/reset" style="display:inline"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="user_id" value="{{ s.id }}"><button class="btn alt">Сбросить пароль</button></form>
+            {% if s.role == 'student' %}<details style="display:inline-block;vertical-align:top;margin-left:6px"><summary class="btn alt" style="list-style:none;display:inline-block">Сменить класс…</summary>
+              <form method="post" action="/admin/student-class" style="margin-top:8px"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="user_id" value="{{ s.id }}">
+                <input class="fld" name="cls" placeholder="например, 9Б" aria-label="Новый класс" style="max-width:140px"><button class="btn">Перевести</button></form>
+            </details>{% endif %}
             <details style="display:inline-block;vertical-align:top;margin-left:6px"><summary class="btn alt" style="list-style:none;display:inline-block">Удалить…</summary>
               <form method="post" action="/admin/delete" style="margin-top:8px"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="user_id" value="{{ s.id }}">
                 <input class="fld" name="confirm" placeholder="впишите «удалить»" aria-label="Подтверждение удаления" style="max-width:200px"><button class="btn" style="background:var(--bad)">Удалить аккаунт</button></form>
@@ -96,6 +121,34 @@
         {% endfor %}
       </table>
       {% else %}<p style="margin-top:12px">Никого не нашлось. Введите хотя бы 2 буквы фамилии или имени.</p>{% endif %}
+    {% endif %}
+  </div>
+
+  <div class="card" style="margin-top:18px">
+    <h2 style="margin-top:0">Новый учебный год</h2>
+    <p>В конце учебного года ({{ year_label }}) все классы переводятся в следующий одной кнопкой.</p>
+    {% if year_plan %}
+    <table style="margin-top:8px">
+      <tr><th>Класс</th><th>Станет</th><th>Учеников</th><th>ДЗ и уроков в архив</th></tr>
+      {% for p in year_plan %}
+      <tr><td>{{ p.from }}</td><td>{{ p.to or "выпуск" }}</td><td>{{ p.students }}</td><td>{{ p.homework + p.lessons }}</td></tr>
+      {% endfor %}
+    </table>
+    <ul style="margin:12px 0;color:var(--ink);line-height:1.6">
+      <li>Ученики входят уже с новым классом — сообщите им об этом.</li>
+      <li>Учителя переходят вместе со своими классами (у учителя 9А станет 10А).</li>
+      <li>ДЗ и уроки этого года уходят в архив: их больше не видно ни ученикам, ни в журнале. <b>Попросите учителей заранее выгрузить журналы в Excel.</b></li>
+      <li>Темы «Теории» остаются за номером класса — их получат следующие ученики этих классов.</li>
+      <li>11-е классы — выпускники: вход для них закрывается, данные хранятся, пока вы их не удалите.</li>
+      <li>Перед переводом сама делается резервная копия.</li>
+    </ul>
+    <form method="post" action="/admin/year" style="display:flex;gap:8px;flex-wrap:wrap"><input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <input class="fld" name="confirm" placeholder="впишите «перевести»" aria-label="Подтверждение перевода" style="max-width:220px;margin:0"><button class="btn">Перевести все классы</button></form>
+    {% else %}<p>Классов пока нет.</p>{% endif %}
+    {% if alumni %}
+    <p style="margin-top:14px">Выпускников с отключённым входом: <b>{{ alumni }}</b>. Если их данные больше не нужны, удалите аккаунты:</p>
+    <form method="post" action="/admin/alumni-delete" style="display:flex;gap:8px;flex-wrap:wrap"><input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <input class="fld" name="confirm" placeholder="впишите «удалить»" aria-label="Подтверждение удаления выпускников" style="max-width:220px;margin:0"><button class="btn" style="background:var(--bad)">Удалить аккаунты выпускников</button></form>
     {% endif %}
   </div>
 

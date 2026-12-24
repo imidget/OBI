@@ -1,4 +1,4 @@
-"""API платформы для script.js: вход, домашние задания, рейтинг.
+"""API платформы для сайта (web/js/): вход, домашние задания, рейтинг.
 
 Все адреса начинаются с /api/. Кто вошёл — хранится в подписанной cookie сессии
 (session["uid"]). Права проверяет сервер: учительские действия доступны только учителю.
@@ -8,11 +8,13 @@ import io
 import os
 from functools import wraps
 
-from flask import Blueprint, jsonify, request, send_file, session
+from flask import Blueprint, Response, jsonify, request, send_file, session
 
 import accounts
 import activity
+import bell
 import bank
+import roster
 import gifts
 import teacher_chat
 import ratelimit
@@ -23,6 +25,7 @@ bp = Blueprint("platform", __name__)
 LOGIN_FAILS_PER_IP = 20       # неудачных входов с одного адреса за 15 минут (в школе один адрес на класс)
 LOGIN_FAILS_PER_ACCOUNT = 8   # неудачных входов в один аккаунт за 15 минут
 LOGIN_WINDOW = 15 * 60
+WRONG_CLASS_CODES = 60         # неверных кодов класса с одного адреса в час
 
 
 def ip():
@@ -52,7 +55,7 @@ def start_session(user):
 
 
 def not_my_class():
-    return error("Этот класс не закреплён за вами. Добавьте его на главной странице.", 403)
+    return error("Этот класс не закреплён за вами. Добавьте его в «Учениках» — администратор подтвердит.", 403)
 
 
 def need(role=None):
@@ -76,17 +79,29 @@ def need(role=None):
 
 
 # Что доступно родителю, кроме своих адресов /api/parent/...: только свои настройки
-PARENT_OK = {"settings_get", "settings_save", "telegram_link", "telegram_unlink"}
+PARENT_OK = {"settings_get", "settings_save", "telegram_link", "telegram_unlink", "bell_count", "bell_list", "bell_read", "calendar_month", "calendar_ics"}
 
 PHOTO_UPLOAD = "/api/profile/photo"
 IMAGE_UPLOAD = "/api/images"
+LIST_UPLOAD = "/api/students/import/check"
+
+# Обычный запрос — до 16 КБ (server.py). Здесь пишут длинные тексты, а русская буква занимает
+# два байта, поэтому для этих адресов размер больше. Длину самих текстов проверяют accounts, lessons и theory.
+BIG_REQUESTS = {
+    "homework_submit": 128 * 1024,     # развёрнутый ответ: до 10 000 символов
+    "lessons_answer": 64 * 1024,       # развёрнутый ответ на уроке: до 5 000
+    "homework_edit": 64 * 1024,        # описание ДЗ: до 5 000
+    "topics_update": 256 * 1024,       # конспект: до 30 000
+    "homework_add": 1024 * 1024,       # до 50 заданий с решениями
+    "lessons_create": 1024 * 1024,     # до 30 заданий
+}
 
 
 @bp.before_request
 def json_only():
     # Изменять данные можно только JSON-запросом: чужой сайт не может отправить такой
     # запрос от имени пользователя без разрешения браузера (защита от CSRF).
-    if request.path in (PHOTO_UPLOAD, IMAGE_UPLOAD) and request.method == "POST":
+    if request.path in (PHOTO_UPLOAD, IMAGE_UPLOAD, LIST_UPLOAD) and request.method == "POST":
         # Фото отправляется файлом, а не JSON. Вместо этого требуем особый заголовок:
         # чужой сайт не может его добавить без разрешения браузера.
         if request.headers.get("X-Vektor") != "1":
@@ -95,6 +110,9 @@ def json_only():
         return None
     if request.method in ("POST", "DELETE") and not request.is_json:
         return error("Нужен JSON-запрос.", 415)
+    view = (request.endpoint or "").rsplit(".", 1)[-1]
+    if view in BIG_REQUESTS:
+        request.max_content_length = BIG_REQUESTS[view]
 
 
 # ---------- Вход ----------
@@ -107,10 +125,18 @@ def me():
 @bp.post("/api/register")
 def register():
     data = request.get_json(silent=True) or {}
-    if ratelimit.hit(f"register-ip:{ip()}", 30, 3600):  # не больше 30 регистраций в час с адреса
-        return error("Слишком много регистраций. Попробуйте позже.", 429)
+    # Ученики регистрируются целыми классами с одного школьного адреса, поэтому для них лимит больше:
+    # от посторонних защищает код класса, а его подбор ограничен отдельно.
+    student = data.get("role") == STUDENT
+    wrong = f"class-code-ip:{ip()}"
+    if (ratelimit.hit(f"register-{'student' if student else 'adult'}-ip:{ip()}", 300 if student else 30, 3600)
+            or (student and ratelimit.count(wrong, 3600) >= WRONG_CLASS_CODES)):
+        return error("Слишком много попыток регистрации. Попробуйте через час.", 429)
     try:
         user = accounts.register(data.get("role"), data)
+    except roster.WrongClassCode as e:
+        ratelimit.record(wrong)
+        return error(str(e))
     except AccountError as e:
         return error(str(e))
     start_session(user)
@@ -205,9 +231,10 @@ def homework_add(user):
     if not accounts.teaches(user["id"], data.get("cls", "")):
         return not_my_class()
     try:
-        accounts.add_homework(user["id"], data)
+        hw_id = accounts.add_homework(user["id"], data)
     except AccountError as e:
         return error(str(e))
+    bell.safely(bell.new_homework, hw_id)
     import reminders
     reminders.safely(reminders.new_homework, accounts.normalize_class(data.get("cls")), str(data.get("title", "")).strip()[:200],
                      (data.get("due") or "").strip(), int(data.get("student_id") or 0) or None)
@@ -217,11 +244,15 @@ def homework_add(user):
 @bp.delete("/api/homework/<int:hw_id>")
 @need(TEACHER)
 def homework_delete(user, hw_id):
-    cls = accounts.homework_class(hw_id)
-    if cls is None:
+    hw = accounts.homework_row(hw_id)
+    if hw is None:
         return error("Задание не найдено.", 404)
-    if not accounts.teaches(user["id"], cls):
+    if not accounts.teaches(user["id"], hw["cls"]):
         return not_my_class()
+    try:
+        accounts.must_manage(user["id"], hw["created_by"], hw["cls"], "это задание")
+    except AccountError as e:
+        return error(str(e), 403)
     accounts.delete_homework(hw_id)
     return jsonify({"ok": True})
 
@@ -229,11 +260,15 @@ def homework_delete(user, hw_id):
 @bp.post("/api/homework/<int:hw_id>/edit")
 @need(TEACHER)
 def homework_edit(user, hw_id):
-    cls = accounts.homework_class(hw_id)
-    if cls is None:
+    hw = accounts.homework_row(hw_id)
+    if hw is None:
         return error("Задание не найдено.", 404)
-    if not accounts.teaches(user["id"], cls):
+    if not accounts.teaches(user["id"], hw["cls"]):
         return not_my_class()
+    try:
+        accounts.must_manage(user["id"], hw["created_by"], hw["cls"], "это задание")
+    except AccountError as e:
+        return error(str(e), 403)
     try:
         accounts.update_homework(hw_id, request.get_json(silent=True) or {})
     except AccountError as e:
@@ -254,6 +289,7 @@ def homework_submit(user):
         return error(str(e) if isinstance(e, AccountError) else "Неверный запрос.")
     import reminders
     reminders.safely(reminders.submission, user, int(data.get("hw_id", 0)))
+    bell.safely(bell.submission, user, int(data.get("hw_id", 0)))
     return jsonify({"ok": True})
 
 
@@ -275,6 +311,8 @@ def submissions_review(user):
                                              int(data.get("idx", -1)), bool(data.get("accept")), data.get("comment"))
     except (AccountError, ValueError, TypeError) as e:
         return error(str(e) if isinstance(e, AccountError) else "Неверный запрос.")
+    bell.safely(bell.reviewed, int(data.get("student_id", 0)), int(data.get("hw_id", 0)), int(data.get("idx", -1)),
+                bool(data.get("accept")), awarded)
     return jsonify({"ok": True, "awarded": awarded})
 
 
@@ -311,18 +349,19 @@ def rating(user):
 @bp.get("/api/classes")
 @need(TEACHER)
 def classes(user):
-    """Классы, которые ведёт учитель."""
-    return jsonify({"ok": True, "classes": accounts.teacher_classes(user["id"])})
+    """Классы, которые ведёт учитель, и заявки, которые ждут администратора."""
+    return jsonify({"ok": True, "classes": accounts.teacher_classes(user["id"]), "pending": accounts.pending_classes(user["id"])})
 
 
 @bp.post("/api/classes")
 @need(TEACHER)
 def classes_add(user):
+    """Заявка на класс: учеников учитель увидит, когда администратор её подтвердит."""
     try:
-        cls = accounts.add_teacher_class(user["id"], (request.get_json(silent=True) or {}).get("cls"))
+        cls = accounts.request_teacher_class(user["id"], (request.get_json(silent=True) or {}).get("cls"))
     except AccountError as e:
         return error(str(e))
-    return jsonify({"ok": True, "cls": cls, "classes": accounts.teacher_classes(user["id"])})
+    return jsonify({"ok": True, "cls": cls, "classes": accounts.teacher_classes(user["id"]), "pending": accounts.pending_classes(user["id"])})
 
 
 @bp.delete("/api/classes")
@@ -346,6 +385,65 @@ def my_teachers(user):
 @need(TEACHER)
 def students(user):
     return jsonify({"ok": True, "students": accounts.students(user["id"])})
+
+
+# ---------- Код класса и список из Excel ----------
+
+@bp.get("/api/class-code")
+@need(TEACHER)
+def class_code(user):
+    try:
+        return jsonify({"ok": True, "code": roster.class_code(user, request.args.get("cls", ""))})
+    except AccountError as e:
+        return error(str(e), 403)
+
+
+@bp.post("/api/class-code")
+@need(TEACHER)
+def class_code_change(user):
+    """{"cls": "9А", "action": "new" | "close"} — новый код или закрыть регистрацию в класс."""
+    data = request.get_json(silent=True) or {}
+    if data.get("action") not in ("new", "close"):
+        return error("Неверный запрос.")
+    try:
+        return jsonify({"ok": True, "code": roster.change_code(user, str(data.get("cls", "")), data["action"] == "close")})
+    except AccountError as e:
+        return error(str(e), 403)
+
+
+@bp.post(LIST_UPLOAD)
+@need(TEACHER)
+def students_import_check(user):
+    """Читает список из Excel и показывает, что получится. Аккаунты ещё не создаются."""
+    if ratelimit.hit(f"import:{user['id']}", 60, 3600):
+        return error("Слишком много загрузок. Попробуйте через час.", 429)
+    file = request.files.get("file")
+    if file is None:
+        return error("Выберите файл.")
+    try:
+        return jsonify({"ok": True, **roster.preview(user, request.form.get("cls", ""), file.read(roster.MAX_FILE + 1))})
+    except AccountError as e:
+        return error(str(e))
+
+
+@bp.post("/api/students/import")
+@need(TEACHER)
+def students_import(user):
+    """Создаёт аккаунты отмеченным ученикам. Временные пароли возвращаются один раз."""
+    if ratelimit.hit(f"import-create:{user['id']}", 20, 3600):
+        return error("Слишком много загрузок. Попробуйте через час.", 429)
+    data = request.get_json(silent=True) or {}
+    try:
+        return jsonify({"ok": True, "students": roster.create(user, str(data.get("cls", "")), data.get("rows"))})
+    except AccountError as e:
+        return error(str(e))
+
+
+@bp.get("/api/students/template.xlsx")
+@need(TEACHER)
+def students_template(user):
+    return send_file(io.BytesIO(roster.template()), as_attachment=True, download_name="Список класса.xlsx",
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
 @bp.get("/api/progress")
@@ -405,7 +503,9 @@ def messages(user):
     if not other:
         return error("Выберите, с кем переписка.")
     try:
-        return jsonify({"ok": True, "messages": teacher_chat.thread(user, other, after)})
+        msgs = teacher_chat.thread(user, other, after)
+        bell.safely(bell.read_group, user["id"], f"msg:{other}")  # переписку открыли — уведомление прочитано
+        return jsonify({"ok": True, "messages": msgs})
     except AccountError as e:
         return error(str(e), 403)
 
@@ -424,6 +524,7 @@ def message_send(user):
     if user["role"] == STUDENT:
         import reminders
         reminders.safely(reminders.student_message, user, other)
+    bell.safely(bell.message, user, other)
     return jsonify({"ok": True})
 
 
@@ -677,6 +778,7 @@ def lessons_create(user):
         lesson_id = lessons.create(user, request.get_json(silent=True) or {})
     except AccountError as e:
         return error(str(e))
+    bell.safely(bell.new_lesson, lesson_id)
     return jsonify({"ok": True, "id": lesson_id})
 
 
@@ -823,9 +925,10 @@ def topics_copy(user):
 def homework_copy(user, hw_id):
     data = request.get_json(silent=True) or {}
     try:
-        cls, title, due = accounts.copy_homework(user["id"], hw_id, str(data.get("cls", "")))
+        cls, title, due, new_id = accounts.copy_homework(user["id"], hw_id, str(data.get("cls", "")))
     except AccountError as e:
         return error(str(e))
+    bell.safely(bell.new_homework, new_id)
     import reminders
     reminders.safely(reminders.new_homework, cls, title, due or "")
     return jsonify({"ok": True})
@@ -1054,3 +1157,91 @@ def check_student_work(user, hw_id, student_id):
         return jsonify({"ok": True, **checking.student_work(user, hw_id, student_id)})
     except AccountError as e:
         return error(str(e), 404)
+
+
+# ---------- Оценки 2–5 ----------
+
+@bp.post("/api/grades")
+@need(TEACHER)
+def grade_set(user):
+    """Учитель ставит оценку за ДЗ или урок (grade: 2–5) или убирает её (grade: null — снова автоматическая)."""
+    import grading
+    data = request.get_json(silent=True) or {}
+    try:
+        grade = grading.set_grade(user, str(data.get("kind", "")), int(data.get("item_id", 0)),
+                                  int(data.get("student_id", 0)), data.get("grade"))
+    except (AccountError, ValueError, TypeError) as e:
+        return error(str(e) if isinstance(e, AccountError) else "Неверный запрос.")
+    bell.safely(bell.graded, str(data.get("kind", "")), int(data.get("item_id", 0)), int(data.get("student_id", 0)), grade)
+    return jsonify({"ok": True, "grade": grade})
+
+
+@bp.get("/api/grades/scale")
+@need(TEACHER)
+def grade_scale_get(user):
+    import grading
+    t5, t4, t3 = grading.scale(user["id"])
+    return jsonify({"ok": True, "scale": {"t5": t5, "t4": t4, "t3": t3}, "default": dict(zip(("t5", "t4", "t3"), grading.DEFAULT_SCALE))})
+
+
+@bp.post("/api/grades/scale")
+@need(TEACHER)
+def grade_scale_set(user):
+    """Пороги автоматической оценки: от скольки процентов 5, 4 и 3."""
+    import grading
+    data = request.get_json(silent=True) or {}
+    try:
+        return jsonify({"ok": True, "scale": grading.set_scale(user["id"], data.get("t5"), data.get("t4"), data.get("t3"))})
+    except AccountError as e:
+        return error(str(e))
+
+
+# ---------- Уведомления на сайте (колокольчик) ----------
+
+@bp.get("/api/notifications/count")
+@need()
+def bell_count(user):
+    return jsonify({"ok": True, "unread": bell.unread(user)})
+
+
+@bp.get("/api/notifications")
+@need()
+def bell_list(user):
+    return jsonify({"ok": True, **bell.list_for(user)})
+
+
+@bp.post("/api/notifications/read")
+@need()
+def bell_read(user):
+    """{"ids": [1, 2]} — отметить эти; {"all": true} — все."""
+    data = request.get_json(silent=True) or {}
+    try:
+        n = bell.mark_read(user, None if data.get("all") else list(data.get("ids") or []))
+    except (ValueError, TypeError):
+        return error("Неверный запрос.")
+    return jsonify({"ok": True, "marked": n})
+
+
+# ---------- Календарь сроков ----------
+
+@bp.get("/api/calendar")
+@need()
+def calendar_month(user):
+    import calendar_page
+    try:
+        return jsonify({"ok": True, **calendar_page.month(user, request.args.get("month", ""), request.args.get("cls", ""),
+                                                          request.args.get("child", ""))})
+    except (AccountError, ValueError) as e:
+        return error(str(e) if isinstance(e, AccountError) else "Неверный запрос.")
+
+
+@bp.get("/api/calendar.ics")
+@need()
+def calendar_ics(user):
+    import calendar_page
+    try:
+        text = calendar_page.ics(user, request.args.get("child", ""), request.args.get("cls", ""))
+    except (AccountError, ValueError) as e:
+        return error(str(e) if isinstance(e, AccountError) else "Неверный запрос.")
+    return Response(text, mimetype="text/calendar",
+                    headers={"Content-Disposition": 'attachment; filename="vektor-deadlines.ics"', "Cache-Control": "no-store"})

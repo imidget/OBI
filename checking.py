@@ -9,6 +9,7 @@ import json
 from datetime import date, datetime
 
 import accounts
+import grading
 from accounts import AccountError, MOSCOW, POINTS_ON_TIME, STUDENT
 from db import connect
 
@@ -51,8 +52,11 @@ def _student_state(conn, hw, student_id, tasks, today):
         status = "progress"
     else:
         status = "todo" if total else "read"
+    overdue = bool(due) and date.fromisoformat(due) < today
+    grade = grading.homework_grade(done, total, pending, overdue, grading.manual(conn, "hw", hw["id"], student_id),
+                                   grading.scale(hw["created_by"]))
     return {"done": done, "total": total, "pending": pending, "returned": returned, "late": late, "missed": missed,
-            "due": due, "extended": extended, "status": status}
+            "due": due, "extended": extended, "status": status, **grade}
 
 
 def overview(teacher_row):
@@ -114,9 +118,11 @@ def homework_students(teacher_row, hw_id):
         tasks = json.loads(hw["tasks"])
         rows = [{"id": s["id"], "student": f"{s['surname']} {s['name']}", **_student_state(conn, hw, s["id"], tasks, today)}
                 for s in _students_for(conn, hw)]
+    author = accounts.get_user(hw["created_by"])
     return {"hw": {"id": hw["id"], "title": hw["title"], "text": hw["text"], "due": hw["due"], "cls": hw["cls"],
                    "subject": hw["subject"] or NO_SUBJECT, "tasks": len(tasks), "personal": bool(hw["student_id"]),
-                   "link": hw["link"]},
+                   "link": hw["link"], "can_edit": accounts.can_manage(teacher_row["id"], hw["created_by"], hw["cls"]),
+                   "author": accounts.full_name(author) if author else ""},
             "students": rows}
 
 
@@ -145,7 +151,11 @@ def student_work(teacher_row, hw_id, student_id):
                                   "comment": sub["comment"], "submitted_at": sub["submitted_at"], "reviewed_at": sub["reviewed_at"]}
         items.append(item)
     pos = order.index(student_id)
+    sc = grading.scale(hw["created_by"])
+    auto = grading.homework_grade(state["done"], state["total"], state["pending"],
+                                  bool(state["due"]) and date.fromisoformat(state["due"]) < today, None, sc)["grade"]
     return {"hw": {"id": hw["id"], "title": hw["title"], "cls": hw["cls"], "subject": hw["subject"] or NO_SUBJECT, "due": hw["due"]},
             "student": {"id": student_id, "name": f"{student['surname']} {student['name']}"},
+            "auto_grade": auto, "scale": {"t5": sc[0], "t4": sc[1], "t3": sc[2]},
             "state": state, "tasks": items,
             "prev": order[pos - 1] if pos > 0 else None, "next": order[pos + 1] if pos + 1 < len(order) else None}

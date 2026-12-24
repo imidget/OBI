@@ -8,8 +8,8 @@
 
 import json
 import os
-from datetime import datetime
 
+from clock import now_iso
 from db import connect
 from journal import LOG_DIR
 
@@ -45,7 +45,7 @@ def create_ticket(case_id, category, handoff_to, text, author=None):
         conn.execute(
             "INSERT INTO tickets (case_id, created, category, handoff_to, text, status, author) "
             "VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (case_id, datetime.now().isoformat(timespec="seconds"), category,
+            (case_id, now_iso(), category,
              handoff_to, text[:1000], NEW, author),
         )
 

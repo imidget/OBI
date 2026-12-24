@@ -41,6 +41,7 @@ from werkzeug.serving import make_server  # noqa: E402
 logging.getLogger("werkzeug").setLevel(logging.ERROR)  # не печатать каждый запрос
 
 import accounts  # noqa: E402
+import bell  # noqa: E402
 import journal  # noqa: E402
 import lessons  # noqa: E402
 import notify  # noqa: E402
@@ -48,6 +49,8 @@ import parents  # noqa: E402
 import server  # noqa: E402
 import theory  # noqa: E402
 from accounts import MOSCOW  # noqa: E402
+
+server.accounts.check_class_code = lambda cls, code: None  # код класса проверяет test_roster.py
 
 journal.LOG_FILE = os.path.join(TMP, "journal.jsonl")  # настоящий журнал проекта не трогаем
 notify.TOKEN = ""                                       # и в Telegram ничего не отправляем
@@ -77,6 +80,7 @@ accounts.add_homework(t["id"], {"cls": "9А", "subject": "Алгебра", "titl
                                 "tasks": [{"q": "1+1", "a": "2"}, {"q": "2+2", "a": "4"}, {"q": "Объясните решение", "type": "text"}]})
 accounts.add_homework(t["id"], {"cls": "9А", "subject": "Геометрия", "title": "Углы", "due": day(5), "tasks": [{"q": "Сумма углов треугольника", "a": "180"}]})
 hw_ids = {h["title"]: h["id"] for h in accounts.list_homework("9А", with_answers=True)}
+DUE_DROBI = day(3)
 ilya_row = accounts.get_user(ilya["id"])
 accounts.submit_text(ilya_row, hw_ids["Дроби"], 2, "Сложили две половинки")
 accounts.submit_text(accounts.get_user(oleg["id"]), hw_ids["Дроби"], 2, "Половина и половина — целое")
@@ -89,7 +93,12 @@ geo = theory.create(teacher_row, "9А", "Треугольники", "Геоме�
 theory.update(teacher_row, geo, {"summary": "Сумма углов — 180°"})
 theory.update(teacher_row, topic, {"summary": "# Степени\n- $a^2$ — квадрат\n> Правило: $a^m \\cdot a^n = a^{m+n}$"})
 code = parents.new_code(ilya_row)["code"]
-accounts.register("parent", {"surname": "Петрова", "name": "Ольга", "pw": PW_P, "code": code})
+mom = accounts.register("parent", {"surname": "Петрова", "name": "Ольга", "pw": PW_P, "code": code})
+# уведомления в колокольчике: ученикам — новое ДЗ, учителю — ответ на проверку, родителю — оценка
+bell.new_homework(hw_ids["Дроби"])
+bell.submission(ilya_row, hw_ids["Дроби"])
+bell.submission(accounts.get_user(oleg["id"]), hw_ids["Дроби"])
+bell.add(mom["id"], "🎓", "Петров Илья: оценка 5 за ДЗ «Дроби».", {"go": "home"})
 
 # ---------- Сайт на свободном порту ----------
 httpd = make_server("127.0.0.1", 0, server.app, threaded=True)
@@ -100,7 +109,7 @@ VIEWPORTS = [("компьютер", {"width": 1280, "height": 900}), ("теле�
 
 
 def watch(page, errors):
-    """Ошибки JavaScript и ответы сервера 5xx; 404 своих файлов (script.js, style.css…) — тоже ошибка."""
+    """Ошибки JavaScript и ответы сервера 5xx; 404 своих файлов (js/*.js, style.css…) — тоже ошибка."""
     page.on("pageerror", lambda e: errors.append("JS: " + (e.stack or str(e)).splitlines()[0][:200]))
     page.on("response", lambda r: (r.status >= 500 or (r.status == 404 and r.url.startswith(URL) and "/api/" not in r.url
                                                        and not r.url.endswith("favicon.ico")))
@@ -200,6 +209,65 @@ def student_flows(page, where, errors):
     check(f"ученик, {where}: цепочки без ошибок", len(errors) == before, errors[before:])
 
 
+def roster_flows(page, where, errors):
+    """Код класса и список из Excel: файл → проверка → аккаунты → листок для печати."""
+    from openpyxl import Workbook
+    before = len(errors)
+    surname = "Зуев" if where == "компьютер" else "Юдин"
+    book = Workbook()
+    for row in (["Фамилия", "Имя"], [surname, "Лев"], [surname + "а", "Ева"]):
+        book.active.append(row)
+    path = os.path.join(TMP, f"{surname}.xlsx")
+    book.save(path)
+    open_section(page, "students")
+    page.click("[data-studcls='9Б']"); settle(page)
+    check(f"учитель, {where}: виден код класса", len(page.inner_text("#classcode")) == 9)
+    page.set_input_files("#rosterfile", path); settle(page)
+    page.wait_for_selector("#rostercreate")
+    check(f"учитель, {where}: список прочитан", page.locator("[data-rrow]:checked").count() == 2)
+    page.locator("[data-rrow]").nth(1).uncheck()
+    check(f"учитель, {where}: снятый с галочки не считается", "(1)" in page.inner_text("#rostercreate"))
+    page.click("#rostercreate"); page.wait_for_selector("#rosterprint")
+    check(f"учитель, {where}: аккаунт создан, пароль показан", surname in page.inner_text("#rosterlist") and page.locator("#rosterlist td").count() == 3)
+    check(f"учитель, {where}: новый ученик появился в списке", page.locator("#slist [data-reset]").count() >= 1)
+    page.evaluate("window.print = () => { window.printed = document.querySelectorAll('#printcards .pcard').length }")
+    page.click("#rosterprint")
+    check(f"учитель, {where}: листок для печати собран", page.evaluate("window.printed") == 1)
+    page.evaluate("window.dispatchEvent(new Event('afterprint'))")
+    check(f"учитель, {where}: после печати страница обычная", page.locator("#printcards").count() == 0 and page.is_visible("#rosterbox"))
+    check(f"учитель, {where}: страница не уезжает вбок", page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"))
+    check(f"учитель, {where}: код и список — без ошибок", len(errors) == before, errors[before:])
+
+
+def approval_flows(page, where, errors):
+    """Новый класс ждёт подтверждения; у чужих заданий, уроков и тем нет кнопок «Удалить» и «Изменить»."""
+    before = len(errors)
+    open_section(page, "students")
+    page.select_option("#addnum", "11"); page.select_option("#addlet", "Г")
+    page.click("#addcls"); page.wait_for_selector("[data-waitcls]")
+    check(f"учитель, {where}: новый класс ждёт подтверждения", "Ждёт подтверждения" in page.inner_text("[data-waitcls]") and page.locator("[data-studcls='11Г']").count() == 0)
+    page.click("[data-rmwait]"); settle(page)
+    check(f"учитель, {where}: заявку можно отменить", page.locator("[data-waitcls]").count() == 0)
+    own = page.evaluate("async () => { const l = (await api('/api/lessons?cls=9А')).lessons, t = (await api('/api/topics?cls=9А')).topics; return [l.every(x => x.can_edit), t.every(x => x.can_edit)] }")
+    check(f"учитель, {where}: свои уроки и темы можно менять", own == [True, True], own)
+    lessonsel = page.evaluate("""async () => {
+      const real = api;
+      api = async (...a) => { const r = await real(...a); const strip = x => { x.can_edit = false; return x };
+        (r.lessons || []).forEach(strip); (r.topics || []).forEach(strip); if (r.hw) { strip(r.hw); r.hw.author = 'Ли Анна' } return r };
+      try {
+        go('lesson'); await new Promise(f => setTimeout(f, 500));
+        const a = lessonSection.querySelectorAll('[data-ldel]').length;
+        go('theory'); await new Promise(f => setTimeout(f, 500));
+        const b = theorySection.querySelectorAll('[data-tdel]').length, t = theorySection.querySelector('[data-topic]');
+        t.click(); await new Promise(f => setTimeout(f, 500));
+        theorySection.querySelector('[data-tpane=summary]').click(); await new Promise(f => setTimeout(f, 500));
+        return [a, b, theorySection.querySelectorAll('textarea').length, theorySection.innerText.includes('создал другой учитель')];
+      } finally { api = real }
+    }""")
+    check(f"учитель, {where}: у чужих уроков и тем нет «Удалить», тема только для чтения", lessonsel == [0, 0, 0, True], lessonsel)
+    check(f"учитель, {where}: подтверждение классов — без ошибок", len(errors) == before, errors[before:])
+
+
 def teacher_flows(page, where, errors):
     before = len(errors)
     open_section(page, "checking")
@@ -215,6 +283,13 @@ def teacher_flows(page, where, errors):
         page.fill("[data-rcomment]", "Хорошо")
         page.click("[data-raccept]"); settle(page)
         check(f"учитель, {where}: ответ принят", page.locator("[data-raccept]").count() == 0)
+    # оценка ученику: ставим 5, она видна кружком
+    page.click("[data-cgrade='5']"); settle(page)
+    page.screenshot(path=f"/tmp/gr_{where}_work.png", full_page=True) if os.getenv("SHOTS") else None
+    check(f"учитель, {where}: учитель ставит оценку", page.locator(".chk-grade .grade.g5").count() == 1)
+    page.click("[data-crumb=hw]"); settle(page)
+    page.screenshot(path=f"/tmp/gr_{where}_list.png", full_page=True) if os.getenv("SHOTS") else None
+    check(f"учитель, {where}: оценка видна в списке класса", page.locator("[data-cstudent] .grade.g5").count() >= 1)
     page.click("[data-crumb=root]"); settle(page)
     check(f"учитель, {where}: путь «Проверка ›» возвращает в начало", page.locator("[data-csubj]").count() == 2)
     # ДЗ: только форма и продление
@@ -238,6 +313,10 @@ def teacher_flows(page, where, errors):
     page.locator("#theory [data-topic]").first.click(); settle(page)
     page.click("[data-tpane=summary]"); settle(page)
     check(f"учитель, {where}: редактор конспекта с панелями", page.locator("#theory .fmtbar").count() == 1 and page.locator("#theory .mathbar").count() == 2)
+    # Настройки: пороги оценок
+    open_section(page, "settings")
+    page.screenshot(path=f"/tmp/gr_{where}_settings.png", full_page=True) if os.getenv("SHOTS") else None
+    check(f"учитель, {where}: в настройках пороги оценок", page.locator("#scalecard [data-sc]").count() == 3)
     # Журнал
     open_section(page, "gradebook")
     check(f"учитель, {where}: журнал — таблица", page.locator(".gb tbody tr").count() == 2)
@@ -246,11 +325,86 @@ def teacher_flows(page, where, errors):
     check(f"учитель, {where}: журнал по предмету без заданий — понятная пустая страница", page.locator(".gb").count() == 0
           and "заданий нет" in page.inner_text("#gradebook"))
     page.select_option("#gbsubj", "Алгебра"); settle(page)
-    check(f"учитель, {where}: журнал по алгебре — урок алгебры", page.locator(".gb thead th").count() == 3)
+    check(f"учитель, {where}: журнал по алгебре — урок алгебры (и столбцы «Итого», «Ср. оценка»)", page.locator(".gb thead th").count() == 4)
     check(f"учитель, {where}: Excel выгружается по выбранному предмету",
           "subject=" in (page.get_attribute("a[download]", "href") or ""))
     page.select_option("#gbsubj", ""); settle(page)
     check(f"учитель, {where}: цепочки без ошибок", len(errors) == before, errors[before:])
+
+
+def inside(box, size):
+    return box and box["x"] >= 0 and box["y"] >= 0 and box["x"] + box["width"] <= size["width"] + 1
+
+
+def calendar_flows(page, who, where, errors):
+    """Календарь: сетка месяца, день со сроком «Дроби», переход к заданию."""
+    before = len(errors)
+    open_section(page, "calendar")
+    day = DUE_DROBI
+    if not page.locator(f"[data-calday='{day}']").count():  # срок в следующем месяце
+        page.click("[data-calnav='1']"); settle(page)
+    cells = page.locator("#calendar [data-calday]").count()
+    check(f"{who}, {where}: календарь — все дни месяца", 28 <= cells <= 31, cells)
+    check(f"{who}, {where}: календарь не уезжает вбок", no_sideways(page))
+    page.click(f"[data-calday='{day}']"); settle(page)
+    check(f"{who}, {where}: в дне срока — ДЗ «Дроби»", "Дроби" in page.inner_text("#calday"))
+    check(f"{who}, {where}: есть файл для календаря телефона", page.locator("#calendar a[download][href*='calendar.ics']").count() == 1)
+    if who == "ученик":
+        page.locator("#calday [data-calhw]").first.click(); settle(page)
+        check(f"ученик, {where}: из календаря открывается задание", page.locator("#homework.on [data-hwcard]").count() == 1)
+    elif who == "учитель":
+        page.select_option("#calcls", "9Б"); settle(page)
+        check(f"учитель, {where}: фильтр по классу — у 9Б заданий нет", "Дроби" not in page.inner_text("#calendar"))
+        page.select_option("#calcls", ""); settle(page)
+        page.click(f"[data-calday='{day}']"); settle(page)
+        page.locator("#calday [data-calhw]").first.click(); settle(page)
+        check(f"учитель, {where}: из календаря — список класса в «Проверке»", page.locator("#checking.on [data-cstudent]").count() == 2)
+    else:
+        check(f"родитель, {where}: родитель только смотрит — задания не открываются", page.locator("#calday [data-calhw]").count() == 0)
+    page.screenshot(path=f"/tmp/cal_{who}_{where}.png", full_page=True) if os.getenv("SHOTS") else None
+    check(f"{who}, {where}: календарь без ошибок", len(errors) == before, errors[before:])
+
+
+def bell_flows(page, who, where, errors, size):
+    """Колокольчик: виден, не налезает на ☰, список открывается, уведомление ведёт в нужное место."""
+    before = len(errors)
+    open_section(page, "home")
+    btn = page.locator("#bellbtn")
+    check(f"{who}, {where}: колокольчик виден", btn.is_visible())
+    box = btn.bounding_box()
+    check(f"{who}, {where}: колокольчик в пределах экрана", inside(box, size), box)
+    if page.locator("#menubtn").is_visible():
+        mb = page.locator("#menubtn").bounding_box()
+        check(f"{who}, {where}: колокольчик не налезает на кнопку меню", box["x"] > mb["x"] + mb["width"])
+    title = page.locator("#home h1").bounding_box()
+    check(f"{who}, {where}: колокольчик не закрывает заголовок", title["x"] + 60 < box["x"] or title["y"] + title["height"] < box["y"])
+    btn.click(); settle(page)
+    check(f"{who}, {where}: список уведомлений открывается", page.locator("#bellpanel").is_visible()
+          and page.locator("#bellpanel [data-bell]").count() >= 1)
+    check(f"{who}, {where}: список уведомлений в пределах экрана", inside(page.locator("#bellpanel").bounding_box(), size))
+    page.screenshot(path=f"/tmp/bell_{who}_{where}.png") if os.getenv("SHOTS") else None
+    if who == "ученик":
+        page.locator("#bellpanel [data-bell]:has-text('Новое домашнее задание')").first.click(); settle(page)
+        check(f"ученик, {where}: уведомление о ДЗ открывает само задание",
+              page.locator("#homework.on [data-hwcard]").count() == 1 and page.locator("#bellpanel").is_hidden())
+        check(f"ученик, {where}: прочитанное уведомление больше не считается",
+              page.evaluate("fetch('/api/notifications').then(r => r.json()).then(j => j.items.find(x => x.text.includes('Новое домашнее')).read)"))
+    elif who == "учитель":
+        item = page.locator("#bellpanel [data-bell]:has-text('Ответы на проверку')").first
+        check(f"учитель, {where}: два ответа по одному ДЗ — одно уведомление «ждут 2 учеников»", "ждут 2 учеников" in item.inner_text())
+        item.click(); settle(page)
+        check(f"учитель, {where}: уведомление открывает это ДЗ в «Проверке» со списком класса",
+              page.locator("#checking.on [data-cstudent]").count() == 2)
+    else:
+        page.keyboard.press("Escape"); settle(page)
+        check(f"родитель, {where}: Esc закрывает список", page.locator("#bellpanel").is_hidden())
+        btn.click(); settle(page)
+        if page.locator("#bellall").is_visible():
+            page.click("#bellall"); settle(page)
+        check(f"родитель, {where}: «Прочитать все» — красный счётчик пропадает", page.locator("#bellbtn .badge").is_hidden())
+        page.mouse.click(5, size["height"] - 120); settle(page)
+        check(f"родитель, {where}: нажатие мимо закрывает список", page.locator("#bellpanel").is_hidden())
+    check(f"{who}, {where}: колокольчик без ошибок", len(errors) == before, errors[before:])
 
 
 def parent_flows(page, where, errors):
@@ -258,6 +412,8 @@ def parent_flows(page, where, errors):
     open_section(page, "home")
     check(f"родитель, {where}: видна успеваемость ребёнка", page.locator("#hgrid .tile").count() == 4 and "Петров Илья" in page.inner_text("#hgrid"))
     check(f"родитель, {where}: у ДЗ указан предмет", page.locator("#hgrid .tag.subj").count() >= 1)
+    page.screenshot(path=f"/tmp/gr_{where}_parent.png", full_page=True) if os.getenv("SHOTS") else None
+    check(f"родитель, {where}: видна оценка, поставленная учителем", page.locator("#hgrid .grade.g5").count() >= 1)
     check(f"родитель, {where}: без ошибок", len(errors) == before, errors[before:])
 
 
@@ -269,6 +425,13 @@ try:
             print("ПРОПУЩЕНО: не установлен браузер для тестов. Выполните: playwright install chromium")
             print("Итого: 0 PASS, 0 FAIL (пропущено)")
             sys.exit(0)
+        page = browser.new_page()
+        page.goto(URL)
+        page.click("[data-m='reg']")
+        check("регистрация ученика: есть поле «Код класса»", page.locator("#f_code").count() == 1 and "Код класса" in page.inner_text("#afields"))
+        page.click("[data-m='login']")
+        check("вход ученика: код не спрашивают", page.locator("#f_code").count() == 0)
+        page.close()
         for where, size in VIEWPORTS:
             student = ("Петров", "Илья") if where == "компьютер" else ("Сидоров", "Олег")  # у каждого свои ответы
             for who, role, fields, flows in [
@@ -286,6 +449,11 @@ try:
                     check(f"{who}, {where}: вход", True)
                     visit_all(page, who, where, errors)
                     flows(page, where, errors)
+                    calendar_flows(page, who, where, errors)
+                    bell_flows(page, who, where, errors, size)
+                    if role == "teacher":
+                        roster_flows(page, where, errors)
+                        approval_flows(page, where, errors)
                 except PlaywrightError as e:  # элемент не нашёлся или страница зависла — это тоже поломка
                     check(f"{who}, {where}: путь пройден до конца", False, str(e).splitlines()[0][:300])
                 check(f"{who}, {where}: итог — ни одной ошибки JavaScript или сервера", not errors, errors[:5])

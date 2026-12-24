@@ -55,7 +55,7 @@ app.config.update(
     SESSION_COOKIE_HTTPONLY=True,      # скрипты на странице не могут прочитать cookie
     SESSION_COOKIE_SECURE=PRODUCTION,  # на сервере cookie передаются только по HTTPS
     PERMANENT_SESSION_LIFETIME=8 * 3600,  # сотрудник остаётся в панели не дольше 8 часов
-    MAX_CONTENT_LENGTH=16 * 1024,      # запрос больше 16 КБ отклоняется сразу
+    MAX_CONTENT_LENGTH=16 * 1024,      # запрос больше 16 КБ отклоняется сразу (для длинных текстов — больше, см. platform_api.py)
 )
 
 app.register_blueprint(platform_bp)  # вход, домашние задания, рейтинг (platform_api.py)
@@ -129,17 +129,19 @@ def check_csrf():
             abort(400)
 
 
-# ---------- Ошибки: виджет всегда получает понятный ответ ----------
+# ---------- Ошибки: виджет (reply) и страницы платформы (error) получают понятный ответ ----------
 
 @app.errorhandler(413)
 def too_large(_error):
-    return jsonify({"reply": "Сообщение слишком большое.", "case_id": None, "handed_off": False}), 413
+    return jsonify({"ok": False, "error": "Слишком большой текст или файл. Сократите его и попробуйте ещё раз.",
+                    "reply": "Сообщение слишком большое.", "case_id": None, "handed_off": False}), 413
 
 
 @app.errorhandler(500)
 def server_error(_error):
     if request.path.startswith("/api/"):
-        return jsonify({"reply": "Что-то пошло не так. Попробуйте ещё раз через минуту.",
+        return jsonify({"ok": False, "error": "Что-то пошло не так. Попробуйте ещё раз через минуту.",
+                        "reply": "Что-то пошло не так. Попробуйте ещё раз через минуту.",
                         "case_id": None, "handed_off": False}), 500
     return "Внутренняя ошибка сервера", 500
 

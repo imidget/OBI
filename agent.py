@@ -10,7 +10,7 @@ from tickets import create_ticket
 from notify import notify_new_ticket
 import bot_data
 from knowledge_base import load_knowledge_base, find_answer
-from llm import ask_llm, LLMError
+from llm import ask_llm, LLMBusy, LLMError
 import moderation
 from feedback import save_dialog
 from personal_data import mask_personal_data
@@ -90,6 +90,11 @@ DANGER_REPLY = (
     "в службу поддержки платформы, номер обращения: {case_id}."
 )
 FALLBACK_NOTE = "Сейчас я работаю в упрощённом режиме и могу понять вопрос не совсем точно."
+
+BUSY_REPLY = (
+    "Сейчас у меня очень много вопросов сразу. Попробуйте ещё раз через минуту. "
+    "Если случилось что-то серьёзное, не ждите: напишите учителю в «Чат с преподавателем» или скажите взрослому, которому доверяете."
+)
 
 PERSONAL_DATA_WARNING = (
     "Пожалуйста, не отправляйте в чат личные данные: пароли, коды из СМС, номера карт, "
@@ -275,6 +280,8 @@ def handle_message(message, session_id=None, author=None, user=None):
     if res.get("llm_error"):
         # F9: нейросеть недоступна — записываем сбой в журнал (без подробностей и личных данных)
         log_event(case_id, "Сбой нейросети, запасной режим")
+    if res.get("llm_busy"):
+        log_event(case_id, "Много вопросов сразу, ответ без нейросети")
     log_event(case_id, "Обращение классифицировано", category=res["category"])
     log_event(case_id, activity_name(res), category=res["category"],
               action=res["action"], handoff_to=res["handoff_to"])
@@ -383,6 +390,15 @@ def decide(message, case_id):
         llm_answer = ask_llm(SYSTEM_PROMPT, text)
         if is_llm_refusal(llm_answer):
             raise LLMError("Нейросеть вернула стандартную заготовку вместо ответа")
+    except LLMBusy:
+        # Вопросов слишком много: если ответ есть в базе — даём его, иначе просим подождать.
+        # Срочные обращения (травля, угрозы) сюда не доходят: они передаются человеку раньше, без нейросети.
+        if entry is not None:
+            res = answer_without_llm(text, entry, category, case_id)
+        else:
+            res = result(BUSY_REPLY, OFF_TOPIC, ANSWERED, case_id)
+        res["llm_busy"] = True
+        return res
     except LLMError as error:
         res = answer_without_llm(text, entry, category, case_id)
         res["llm_error"] = str(error)  # чтобы записать сбой в журнал

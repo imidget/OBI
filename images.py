@@ -14,10 +14,10 @@ import io
 import os
 import re
 import secrets
-from datetime import datetime
 
 import accounts
 from accounts import AccountError, STUDENT, TEACHER
+from clock import now_iso
 from db import connect
 
 IMAGE_DIR = os.getenv("IMAGE_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs", "images")
@@ -60,7 +60,7 @@ def save(user_row, data):
     with connect() as conn:
         conn.execute("INSERT INTO images (name, owner_id, kind, cls, created) VALUES (?, ?, ?, ?, ?)",
                      (name, user_row["id"], kind, user_row["cls"] if user_row["role"] == STUDENT else None,
-                      datetime.now().isoformat(timespec="seconds")))
+                      now_iso()))
     return name
 
 

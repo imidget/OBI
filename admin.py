@@ -4,6 +4,7 @@
 Что умеет администратор:
 - видеть сводку: сколько учеников, учителей, классов, заданий;
 - управлять кодом приглашения учителей: новый код, закрыть регистрацию, вернуть код из .env;
+- подтверждать классы, которые добавляют учителя, и убирать лишние;
 - сбрасывать пароли и удалять аккаунты учителей;
 - находить ученика по фамилии и сбрасывать ему пароль или удалять аккаунт.
 То же самое можно сделать в терминале командой python manage.py (см. manage.py).
@@ -16,6 +17,7 @@ import secrets
 from flask import Blueprint, redirect, render_template, request, session
 
 import accounts
+import bell
 import ratelimit
 from db import connect
 
@@ -61,6 +63,17 @@ def teachers():
     return sorted(result, key=lambda t: t["name"].lower())
 
 
+def class_requests():
+    """Заявки учителей на классы: кто просит, сколько в классе учеников, кто его уже ведёт."""
+    with connect() as conn:
+        rows = conn.execute("SELECT r.cls, r.created AS asked, u.* FROM class_requests r JOIN users u ON u.id = r.teacher_id "
+                            "ORDER BY r.created").fetchall()
+        return [{"teacher_id": r["id"], "cls": r[0], "name": accounts.full_name(r), "subjects": ", ".join(accounts.subjects_of(r)),
+                 "asked": r["asked"][:16].replace("T", " "),
+                 "students": conn.execute("SELECT COUNT(*) FROM users WHERE role = 'student' AND cls = ?", (r[0],)).fetchone()[0],
+                 "teachers": ", ".join(accounts.class_teachers(r[0]))} for r in rows]
+
+
 def find_students(query):
     query = accounts.norm(query)
     if len(query) < 2:
@@ -77,8 +90,8 @@ def delete_user(user_id):
     with connect() as conn:
         for table, column in (("solved", "user_id"), ("points_log", "user_id"), ("extensions", "user_id"),
                               ("purchases", "user_id"), ("attempts", "user_id"), ("favorites", "user_id"), ("lesson_answers", "user_id"), ("submissions", "user_id"), ("user_settings", "user_id"), ("tg_links", "user_id"), ("sent_notes", "user_id"),
-                              ("teacher_classes", "teacher_id"), ("messages", "student_id"),
-                              ("parent_links", "parent_id"), ("parent_links", "student_id"), ("parent_codes", "student_id"),
+                              ("teacher_classes", "teacher_id"), ("class_requests", "teacher_id"), ("messages", "student_id"),
+                              ("parent_links", "parent_id"), ("parent_links", "student_id"), ("parent_codes", "student_id"), ("grades", "student_id"), ("grade_scales", "teacher_id"), ("notifications", "user_id"),
                               ("messages", "teacher_id")):
             conn.execute(f"DELETE FROM {table} WHERE {column} = ?", (user_id,))
         # фото решений ученика удаляются вместе с аккаунтом (картинки к заданиям учителя остаются в заданиях)
@@ -97,9 +110,11 @@ def page(**extra):
     import backup
     backups = [{"name": b["name"], "size": backup._size(b["size"]), "created": b["created"].strftime("%d.%m.%Y %H:%M")}
                for b in backup.list_backups()[:7]]
-    return render_template("admin.html", stats=stats(), teachers=teachers(), invite=accounts.invite_code(),
+    import yearend
+    return render_template("admin.html", stats=stats(), teachers=teachers(), requests=class_requests(), invite=accounts.invite_code(),
                            invite_from_env=not _invite_overridden(), q=q, students=find_students(q),
-                           backups=backups, backup_copy=bool(backup.BACKUP_COPY_DIR), **extra)
+                           backups=backups, backup_copy=bool(backup.BACKUP_COPY_DIR),
+                           year_plan=yearend.plan(), year_label=yearend.year_label(), alumni=yearend.alumni_count(), **extra)
 
 
 def _invite_overridden():
@@ -160,6 +175,38 @@ def admin_invite():
     return page(notice=notice)
 
 
+@bp.post("/admin/class")
+def admin_class():
+    """Заявка учителя на класс: подтвердить, отклонить; или убрать у учителя уже подтверждённый класс."""
+    if not is_admin():
+        return redirect("/admin")
+    action, cls = request.form.get("action"), request.form.get("cls", "")
+    try:
+        teacher = accounts.get_user(int(request.form.get("teacher_id", 0)))
+    except ValueError:
+        teacher = None
+    if teacher is None or teacher["role"] != accounts.TEACHER:
+        return page(notice="Учитель не найден.")
+    name = accounts.full_name(teacher)
+    if action in ("approve", "reject"):
+        try:
+            found = accounts.answer_class_request(teacher["id"], cls, action == "approve")
+        except accounts.AccountError as e:
+            return page(notice=str(e))
+        if not found:
+            return page(notice="Этой заявки уже нет.")
+        if action == "approve":
+            bell.safely(bell.class_answer, teacher["id"], cls, f"Класс {cls} подтверждён. Теперь вам видны его ученики, код класса и задания.")
+            return page(notice=f"Готово: {name} ведёт {cls}.")
+        bell.safely(bell.class_answer, teacher["id"], cls, f"Администратор не подтвердил класс {cls}. Если это ошибка, свяжитесь с ним.")
+        return page(notice=f"Заявка отклонена: {name}, {cls}.")
+    if action == "remove" and accounts.teaches(teacher["id"], cls):
+        accounts.remove_teacher_class(teacher["id"], cls)
+        bell.safely(bell.class_answer, teacher["id"], cls, f"Администратор убрал у вас класс {cls}.")
+        return page(notice=f"{name} больше не ведёт {cls}. Задания класса остались.")
+    return page(notice="Класс не найден.")
+
+
 @bp.post("/admin/reset")
 def admin_reset():
     if not is_admin():
@@ -216,3 +263,52 @@ def admin_backup_download(name):
     response = send_file(path, as_attachment=True, download_name=name, mimetype="application/zip")
     response.headers["Cache-Control"] = "no-store"
     return response
+
+
+# ---------- Новый учебный год ----------
+
+@bp.post("/admin/year")
+def admin_year():
+    """Перевод всех классов в следующий. Перед этим — резервная копия."""
+    if not is_admin():
+        return redirect("/admin")
+    import backup
+    import yearend
+    if request.form.get("confirm", "").strip().lower() != "перевести":
+        return page(notice="Чтобы перевести классы, впишите в поле слово «перевести».")
+    try:
+        copy = backup.make("перед переводом классов")
+    except Exception as e:
+        return page(notice=f"Перевод не начат: не получилось сделать резервную копию ({e}).")
+    try:
+        r = yearend.run()
+    except accounts.AccountError as e:
+        return page(notice=f"Перевод не выполнен, ничего не изменилось: {e}")
+    lines = ", ".join(f"{c['from']} → {c['to'] or 'выпуск'}" for c in r["classes"])
+    return page(notice=f"Готово: {lines}. Переведено учеников: {r['moved']}, выпускников: {r['graduated']}. "
+                       f"В архив ушло ДЗ: {r['archived_homework']}, уроков: {r['archived_lessons']}. "
+                       f"Резервная копия до перевода: {copy['name']}. Сообщите ученикам, что входить нужно с новым классом.")
+
+
+@bp.post("/admin/student-class")
+def admin_student_class():
+    """Перевести одного ученика в другой класс (второй год, переход в параллель)."""
+    if not is_admin():
+        return redirect("/admin")
+    import yearend
+    try:
+        student, cls = yearend.change_class(int(request.form.get("user_id", 0)), request.form.get("cls", ""))
+    except (ValueError, accounts.AccountError) as e:
+        return page(notice=str(e) if isinstance(e, accounts.AccountError) else "Ученик не найден.")
+    return page(notice=f"{student['surname']} {student['name']} теперь в {cls}. Входить нужно с новым классом.")
+
+
+@bp.post("/admin/alumni-delete")
+def admin_alumni_delete():
+    if not is_admin():
+        return redirect("/admin")
+    import yearend
+    if request.form.get("confirm", "").strip().lower() != "удалить":
+        return page(notice="Чтобы удалить аккаунты выпускников, впишите в поле слово «удалить».")
+    n = yearend.delete_alumni(delete_user)
+    return page(notice=f"Удалено аккаунтов выпускников: {n}.")

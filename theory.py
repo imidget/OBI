@@ -7,11 +7,11 @@ YouTube, RuTube, VK Видео и прямые ссылки на файлы .mp4
 """
 
 import re
-from datetime import datetime
 from urllib.parse import parse_qs, urlparse
 
 import accounts
 from accounts import AccountError, STUDENT
+from clock import now_iso
 from db import connect
 
 MAX_TOPICS = 200
@@ -99,6 +99,13 @@ def _own(teacher_row, topic_id):
     return row
 
 
+def _author(teacher_row, topic_id):
+    """Менять и удалять тему может только тот, кто её создал."""
+    row = _own(teacher_row, topic_id)
+    accounts.must_manage(teacher_row["id"], row["created_by"], row["cls"], "эту тему")
+    return row
+
+
 def list_for(user, cls=None):
     """Темы класса по порядку программы."""
     if user["role"] == STUDENT:
@@ -108,7 +115,11 @@ def list_for(user, cls=None):
     with connect() as conn:
         rows = conn.execute("SELECT * FROM topics WHERE cls = ? ORDER BY COALESCE(subject, ''), position, id",
                             (accounts.normalize_class(cls),)).fetchall()
-    return [_item(r) for r in rows]
+    items = [_item(r) for r in rows]
+    if user["role"] != STUDENT:
+        for item, r in zip(items, rows):
+            item["can_edit"] = accounts.can_manage(user["id"], r["created_by"], r["cls"])
+    return items
 
 
 def create(teacher_row, cls, title, subject=None):
@@ -126,13 +137,13 @@ def create(teacher_row, cls, title, subject=None):
         if count >= MAX_TOPICS:
             raise AccountError(f"В классе не больше {MAX_TOPICS} тем.")
         cur = conn.execute("INSERT INTO topics (cls, title, position, created_by, created, subject) VALUES (?, ?, ?, ?, ?, ?)",
-                           (cls, title, last + 1, teacher_row["id"], datetime.now().isoformat(timespec="seconds"), subject))
+                           (cls, title, last + 1, teacher_row["id"], now_iso(), subject))
         return cur.lastrowid
 
 
 def update(teacher_row, topic_id, data):
     """Меняет то, что пришло: название, конспект, видео. Возвращает тему."""
-    _own(teacher_row, topic_id)
+    _author(teacher_row, topic_id)
     fields = {}
     if "title" in data:
         title = str(data.get("title") or "").strip()[:200]
@@ -140,7 +151,7 @@ def update(teacher_row, topic_id, data):
             raise AccountError("Напишите название темы.")
         fields["title"] = title
     if "summary" in data:
-        fields["summary"] = str(data.get("summary") or "").strip()[:30000]
+        fields["summary"] = accounts.fit(data.get("summary"), 30000, "Конспект")
     if "video" in data:
         fields["video"] = _clean_video(str(data.get("video") or ""))
     if fields:
@@ -164,7 +175,7 @@ def move(teacher_row, topic_id, direction):
 
 
 def delete(teacher_row, topic_id):
-    _own(teacher_row, topic_id)
+    _author(teacher_row, topic_id)
     with connect() as conn:
         conn.execute("DELETE FROM topics WHERE id = ?", (topic_id,))
 
@@ -201,6 +212,6 @@ def copy(teacher_row, from_cls, to_cls, ids=None):
             last[subj] = last.get(subj, 0) + 1
             conn.execute("INSERT INTO topics (cls, title, position, summary, video, created_by, created, subject) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                          (to_cls, r["title"], last[subj], r["summary"], r["video"], teacher_row["id"],
-                          datetime.now().isoformat(timespec="seconds"), r["subject"]))
+                          now_iso(), r["subject"]))
             copied += 1
     return copied, skipped

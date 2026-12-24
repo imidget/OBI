@@ -227,6 +227,37 @@ CREATE TABLE IF NOT EXISTS parent_codes (
     created    TEXT NOT NULL
 );
 
+-- оценки 2–5, которые учитель поставил вручную (автоматические не хранятся — см. grading.py)
+CREATE TABLE IF NOT EXISTS grades (
+    kind       TEXT NOT NULL,           -- hw | lesson
+    item_id    INTEGER NOT NULL,
+    student_id INTEGER NOT NULL,
+    grade      INTEGER NOT NULL,
+    set_by     INTEGER NOT NULL,
+    at         TEXT NOT NULL,
+    PRIMARY KEY (kind, item_id, student_id)
+);
+-- пороги автоматической оценки у учителя: от скольки процентов 5, 4, 3
+CREATE TABLE IF NOT EXISTS grade_scales (
+    teacher_id INTEGER PRIMARY KEY,
+    t5 INTEGER NOT NULL, t4 INTEGER NOT NULL, t3 INTEGER NOT NULL
+);
+
+-- уведомления на сайте (колокольчик) — см. bell.py
+CREATE TABLE IF NOT EXISTS notifications (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id  INTEGER NOT NULL,
+    icon     TEXT NOT NULL,
+    text     TEXT NOT NULL,
+    target   TEXT NOT NULL DEFAULT '{}',  -- куда ведёт: {"go": "homework", "hw": 5, ...}
+    once_key TEXT,                        -- уведомление «один раз» (например, о сроке): не повторяется
+    grp      TEXT,                        -- группа (сообщения от одного человека): новое заменяет непрочитанное
+    at       TEXT NOT NULL,
+    read     INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS notifications_user ON notifications(user_id, read, id);
+CREATE UNIQUE INDEX IF NOT EXISTS notifications_once ON notifications(user_id, once_key);
+
 -- личные настройки (тема, уведомления) и подключённый Telegram — см. reminders.py
 CREATE TABLE IF NOT EXISTS user_settings (
     user_id    INTEGER PRIMARY KEY,
@@ -273,6 +304,14 @@ CREATE TABLE IF NOT EXISTS teacher_classes (
 );
 CREATE INDEX IF NOT EXISTS teacher_classes_cls ON teacher_classes(cls);
 
+-- заявки учителей на классы: пока администратор не подтвердил, учитель класс не видит
+CREATE TABLE IF NOT EXISTS class_requests (
+    teacher_id INTEGER NOT NULL,
+    cls        TEXT NOT NULL,
+    created    TEXT NOT NULL,
+    PRIMARY KEY (teacher_id, cls)
+);
+
 -- «Чат с преподавателем»: отдельная переписка ученика с каждым учителем (student_id, teacher_id).
 -- read — прочитано другой стороной.
 CREATE TABLE IF NOT EXISTS messages (
@@ -286,6 +325,13 @@ CREATE TABLE IF NOT EXISTS messages (
     read       INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS messages_student ON messages(student_id, id);
+
+-- код класса: с ним ученики регистрируются сами (пусто — регистрация закрыта) — см. roster.py
+CREATE TABLE IF NOT EXISTS class_codes (
+    cls     TEXT PRIMARY KEY,
+    code    TEXT NOT NULL,
+    created TEXT NOT NULL
+);
 
 -- лимиты запросов: ключ (например «chat-ip:1.2.3.4») и время каждого запроса
 CREATE TABLE IF NOT EXISTS hits (

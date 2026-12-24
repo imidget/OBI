@@ -9,6 +9,7 @@ from datetime import date, datetime, timedelta
 
 import bank
 from accounts import MOSCOW
+from clock import now_iso
 from db import connect
 
 WEEK_GOAL = 10  # цель недели: верно решённых заданий (ДЗ + практика)
@@ -140,7 +141,7 @@ def set_favorite(user_row, kind, idx, hw_id, on):
             raise ValueError
         if on:
             conn.execute("INSERT OR IGNORE INTO favorites VALUES (?, ?, ?, ?, ?)",
-                         (user_row["id"], kind, hw_id, idx, datetime.now().isoformat(timespec="seconds")))
+                         (user_row["id"], kind, hw_id, idx, now_iso()))
         else:
             conn.execute("DELETE FROM favorites WHERE user_id = ? AND kind = ? AND hw_id = ? AND idx = ?",
                          (user_row["id"], kind, hw_id, idx))

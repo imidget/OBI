@@ -11,6 +11,7 @@ from datetime import date, datetime, timedelta
 
 import accounts
 from accounts import AccountError, STUDENT, MOSCOW
+from clock import now_iso
 from db import connect
 
 # Встроенные бонусы платформы: код → (название, цена)
@@ -26,10 +27,6 @@ EMOJIS = ["😀", "😎", "🤓", "🦊", "🐱", "🐼", "🦄", "🚀", "⭐",
 PHOTO_DIR = os.getenv("PHOTO_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs", "photos")
 PHOTO_MAX_BYTES = 3 * 1024 * 1024
 PHOTO_SIZE = 256   # фото уменьшается до 256×256
-
-
-def now_iso():
-    return datetime.now().isoformat(timespec="seconds")
 
 
 def _log(conn, user_id, delta, reason):

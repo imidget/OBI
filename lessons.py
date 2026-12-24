@@ -13,20 +13,18 @@
 
 import json
 import re
-from datetime import date, datetime
+from datetime import date
 
 import accounts
+import answers
+import grading
 from accounts import AccountError, STUDENT
 from activity import today
+from clock import now_iso
 from db import connect
 
 MAX_QUESTIONS, MAX_OPTIONS = 30, 6
 TYPES = ("choice", "number", "text")
-
-
-def _same_number(given, expected):
-    norm = lambda x: str(x or "").replace(",", ".").replace(" ", "").strip().lower()
-    return norm(given) != "" and norm(given) == norm(expected)
 
 
 def _clean_question(i, q):
@@ -34,7 +32,7 @@ def _clean_question(i, q):
     kind = q.get("type") or "choice"
     if kind not in TYPES:
         raise AccountError(f"В задании {i + 1} неизвестный тип ответа.")
-    text = str(q.get("q", "")).strip()[:3000]
+    text = accounts.fit(q.get("q"), 3000, f"Задание {i + 1}")
     tag = str(q.get("tag", "")).strip()[:60]
     img = None
     if q.get("img"):
@@ -63,7 +61,7 @@ def _clean_question_body(i, q, kind, text, tag):
             raise AccountError(f"В задании {i + 1} отметьте правильный ответ.")
         return {"type": "choice", "q": text, "options": options, "correct": correct, "tag": tag}
     if kind == "number":
-        a = str(q.get("a", "")).strip()[:50]
+        a = answers.tidy(q.get("a"))[:50]   # длинный минус из скопированного текста → обычный
         if not text and not a:
             return None
         if not text:
@@ -72,7 +70,7 @@ def _clean_question_body(i, q, kind, text, tag):
             raise AccountError(f"В задании {i + 1} напишите правильный ответ числом.")
         if not re.fullmatch(r"-?[\d\s]+([.,]\d+)?", a):
             raise AccountError(f"В задании {i + 1} ответ должен быть числом, например 12 или 0,25.")
-        return {"type": "number", "q": text, "a": a, "s": str(q.get("s", "")).strip()[:2000], "tag": tag}
+        return {"type": "number", "q": text, "a": a, "s": accounts.fit(q.get("s"), 2000, f"Решение к заданию {i + 1}"), "tag": tag}
     if not text:
         return None
     return {"type": "text", "q": text, "tag": tag}
@@ -116,7 +114,7 @@ def create(teacher_row, data):
         cur = conn.execute(
             "INSERT INTO lessons (cls, title, day, summary, video, questions, created_by, created, subject) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (accounts.normalize_class(cls), title, day, "", None, json.dumps(questions, ensure_ascii=False),
-             teacher_row["id"], datetime.now().isoformat(timespec="seconds"), subject))
+             teacher_row["id"], now_iso(), subject))
         return cur.lastrowid
 
 
@@ -138,6 +136,7 @@ def _check_access(user, row):
 def delete(teacher_row, lesson_id):
     row = _get(lesson_id)
     _check_access(teacher_row, row)
+    accounts.must_manage(teacher_row["id"], row["created_by"], row["cls"], "этот урок")
     with connect() as conn:
         conn.execute("DELETE FROM lesson_answers WHERE lesson_id = ?", (lesson_id,))
         conn.execute("DELETE FROM lessons WHERE id = ?", (lesson_id,))
@@ -170,9 +169,12 @@ def list_for(user, cls=None):
                     "summary": r["summary"], "video": r["video"], "questions": len(qs)}
             if user["role"] == STUDENT:
                 item["status"] = _status(conn, user["id"], r["id"], qs)
+                g = grading.lesson_grade(item["status"], grading.manual(conn, "lesson", r["id"], user["id"]),
+                                         grading.scale(r["created_by"]))
+                item.update(grade=g["grade"], grade_manual=g["manual"])
             else:
                 done = sum(1 for sid in students if _status(conn, sid, r["id"], qs)["done"])
-                item.update(done=done, students=len(students))
+                item.update(done=done, students=len(students), can_edit=accounts.can_manage(user["id"], r["created_by"], r["cls"]))
             result.append(item)
     return result
 
@@ -239,12 +241,12 @@ def answer(student_row, lesson_id, idx, choice=None, text=None):
         ok, stored = choice == q["correct"], None
         result = {"correct": ok, "correct_choice": q["correct"]}
     else:
-        stored = str(text or "").strip()[:(50 if q["type"] == "number" else 5000)]
+        stored = str(text or "").strip()[:50] if q["type"] == "number" else accounts.fit(text, 5000, "Ответ")
         if not stored:
             raise AccountError("Напишите ответ.")
         choice = -1
         if q["type"] == "number":
-            ok = _same_number(stored, q["a"])
+            ok = answers.same(stored, q["a"])
             result = {"correct": ok, "right": q["a"]}
         else:
             ok = False  # развёрнутый ответ оценивает учитель
@@ -253,7 +255,7 @@ def answer(student_row, lesson_id, idx, choice=None, text=None):
         cur = conn.execute("INSERT OR IGNORE INTO lesson_answers (user_id, lesson_id, idx, choice, correct, at, answer) "
                            "VALUES (?, ?, ?, ?, ?, ?, ?)",
                            (student_row["id"], lesson_id, idx, choice, int(ok),
-                            datetime.now().isoformat(timespec="seconds"), stored))
+                            now_iso(), stored))
         first = cur.rowcount == 1
         status = _status(conn, student_row["id"], lesson_id, questions)
     return {**result, "counted": first, "status": status}
@@ -330,5 +332,5 @@ def copy(teacher_row, lesson_id, to_cls):
         cur = conn.execute(
             "INSERT INTO lessons (cls, title, day, summary, video, questions, created_by, created, subject) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (to_cls, row["title"], row["day"], row["summary"], row["video"], row["questions"], teacher_row["id"],
-             datetime.now().isoformat(timespec="seconds"), row["subject"]))
+             now_iso(), row["subject"]))
         return cur.lastrowid

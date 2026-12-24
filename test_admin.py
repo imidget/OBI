@@ -12,6 +12,8 @@ os.environ["OPERATOR_PASSWORD"] = "test-password-123"
 import accounts  # noqa: E402
 import server  # noqa: E402
 
+server.accounts.check_class_code = lambda cls, code: None  # код класса проверяет test_roster.py
+
 passed = failed = 0
 
 

@@ -128,20 +128,20 @@ def summary(parent_row, child_id):
             status = "progress"
         else:
             status = "todo" if total else "read"
-        homework.append({"title": h["title"], "subject": h["subject"], "due": h["due"], "extended": h["extended"], "total": total, "done": done,
+        homework.append({"title": h["title"], "subject": h["subject"], "grade": h.get("grade"), "due": h["due"], "extended": h["extended"], "total": total, "done": done,
                          "pending": pending.get(h["id"], 0), "status": status, "personal": h["personal"]})
 
     month = gradebook.for_student(child, (today - timedelta(days=30)).isoformat(), today.isoformat())
     lesson_items = []
     for l in lessons.list_for(child)[:10]:
         st = l.get("status") or {}
-        lesson_items.append({"title": l["title"], "day": l["day"], "answered": st.get("answered", 0), "total": st.get("total", 0),
+        lesson_items.append({"title": l["title"], "day": l["day"], "subject": l.get("subject", ""), "grade": l.get("grade"), "answered": st.get("answered", 0), "total": st.get("total", 0),
                              "score": st.get("score", 0), "graded": st.get("graded", st.get("total", 0)), "done": st.get("done", False)})
     history = [{"delta": e["delta"], "reason": e["reason"], "at": e["created"]} for e in gifts.history(cid, limit=15)]
     return {
         "child": {"id": cid, "surname": child["surname"], "name": child["name"], "cls": cls},
         "pts": child["pts"], "place": place, "class_size": len(ranking),
-        "month_pct": month["total_pct"], "month_items": month["items"],
+        "month_pct": month["total_pct"], "month_grade": month["avg_grade"], "month_items": month["items"],
         "homework": homework, "lessons": lesson_items, "history": history,
         "teachers": [accounts.full_name(t) + (" — " + ", ".join(accounts.subjects_of(t)) if accounts.subjects_of(t) else "")
                      for t in teachers],
