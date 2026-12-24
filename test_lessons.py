@@ -100,6 +100,16 @@ check("чужой учитель не удаляет", other_teacher.delete(f"/a
 check("учитель удаляет урок", teacher.delete(f"/api/lessons/{future}", json={}).get_json()["ok"])
 check("урок удалён", future not in {l["id"] for l in student.get("/api/lessons").get_json()["lessons"]})
 
+# ---------- Урок в реальном времени ----------
+lv = teacher.get(f"/api/lessons/{lid}/live").get_json()
+check("живой урок: учеников в классе", lv["ok"] and lv["students"] == 1, lv)
+check("задание 1: ответил 1, верно 0, выбор по вариантам", lv["tasks"][0]["answered"] == 1 and lv["tasks"][0]["correct"] == 0 and lv["tasks"][0]["counts"] == [1, 0, 0], lv["tasks"][0])
+check("числовое: верно 1 из 1", lv["tasks"][1]["correct"] == 1 and lv["tasks"][1]["right"] == "16")
+check("развёрнутое: без оценки", lv["tasks"][3]["correct"] is None and lv["tasks"][3]["answered"] == 1)
+check("по ученику: что ответил", [m["state"] for m in lv["rows"][0]["marks"]] == ["bad", "ok", "bad", "text"] and lv["rows"][0]["marks"][2]["answer"] == "0,3", lv["rows"])
+check("ученик живой урок не видит", student.get(f"/api/lessons/{lid}/live").status_code == 403)
+check("чужой учитель не видит", other_teacher.get(f"/api/lessons/{lid}/live").status_code == 404)
+
 # ---------- Теория: темы ----------
 check("ученик не добавляет темы", student.post("/api/topics", json={"cls": "10А", "title": "x"}).status_code == 403)
 check("чужой учитель не добавляет тему в 10А", other_teacher.post("/api/topics", json={"cls": "10А", "title": "x"}).status_code == 400)

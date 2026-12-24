@@ -4,6 +4,8 @@
 (session["uid"]). Права проверяет сервер: учительские действия доступны только учителю.
 """
 
+import io
+import os
 from functools import wraps
 
 from flask import Blueprint, jsonify, request, send_file, session
@@ -14,7 +16,7 @@ import bank
 import gifts
 import teacher_chat
 import ratelimit
-from accounts import AccountError, STUDENT, TEACHER
+from accounts import AccountError, PARENT, STUDENT, TEACHER
 
 bp = Blueprint("platform", __name__)
 
@@ -65,19 +67,26 @@ def need(role=None):
                 return error("Сначала придумайте новый пароль.", 403)
             if role and user["role"] != role:
                 return error("Недостаточно прав.", 403)
+            # Родитель только смотрит успеваемость ребёнка: остальные разделы ему закрыты
+            if role is None and user["role"] == PARENT and view.__name__ not in PARENT_OK:
+                return error("Недостаточно прав.", 403)
             return view(user, *args, **kwargs)
         return inner
     return wrap
 
 
+# Что доступно родителю, кроме своих адресов /api/parent/...: только свои настройки
+PARENT_OK = {"settings_get", "settings_save", "telegram_link", "telegram_unlink"}
+
 PHOTO_UPLOAD = "/api/profile/photo"
+IMAGE_UPLOAD = "/api/images"
 
 
 @bp.before_request
 def json_only():
     # Изменять данные можно только JSON-запросом: чужой сайт не может отправить такой
     # запрос от имени пользователя без разрешения браузера (защита от CSRF).
-    if request.path == PHOTO_UPLOAD and request.method == "POST":
+    if request.path in (PHOTO_UPLOAD, IMAGE_UPLOAD) and request.method == "POST":
         # Фото отправляется файлом, а не JSON. Вместо этого требуем особый заголовок:
         # чужой сайт не может его добавить без разрешения браузера.
         if request.headers.get("X-Vektor") != "1":
@@ -199,6 +208,9 @@ def homework_add(user):
         accounts.add_homework(user["id"], data)
     except AccountError as e:
         return error(str(e))
+    import reminders
+    reminders.safely(reminders.new_homework, accounts.normalize_class(data.get("cls")), str(data.get("title", "")).strip()[:200],
+                     (data.get("due") or "").strip(), int(data.get("student_id") or 0) or None)
     return jsonify({"ok": True})
 
 
@@ -237,9 +249,11 @@ def homework_submit(user):
     if ratelimit.hit(f"submit:{user['id']}", 20, 60):
         return error("Слишком много отправок подряд. Подождите минуту.", 429)
     try:
-        accounts.submit_text(user, int(data.get("hw_id", 0)), int(data.get("idx", -1)), data.get("answer"))
+        accounts.submit_text(user, int(data.get("hw_id", 0)), int(data.get("idx", -1)), data.get("answer"), data.get("photos"))
     except (AccountError, ValueError, TypeError) as e:
         return error(str(e) if isinstance(e, AccountError) else "Неверный запрос.")
+    import reminders
+    reminders.safely(reminders.submission, user, int(data.get("hw_id", 0)))
     return jsonify({"ok": True})
 
 
@@ -403,9 +417,13 @@ def message_send(user):
         return error("Вы отправляете сообщения слишком часто. Подождите минуту.", 429)
     data = request.get_json(silent=True) or {}
     try:
-        teacher_chat.send(user, data.get("text"), _other_id(user, data))
+        other = _other_id(user, data)
+        teacher_chat.send(user, data.get("text"), other)
     except (AccountError, ValueError) as e:
         return error(str(e) if isinstance(e, AccountError) else "Неверный запрос.")
+    if user["role"] == STUDENT:
+        import reminders
+        reminders.safely(reminders.student_message, user, other)
     return jsonify({"ok": True})
 
 
@@ -764,6 +782,55 @@ def topics_delete(user, topic_id):
     return jsonify({"ok": True})
 
 
+@bp.get("/api/lessons/<int:lesson_id>/live")
+@need(TEACHER)
+def lessons_live(user, lesson_id):
+    """Урок в реальном времени: страница учителя спрашивает раз в несколько секунд."""
+    import lessons
+    try:
+        return jsonify({"ok": True, **lessons.live(user, lesson_id)})
+    except AccountError as e:
+        return error(str(e), 404)
+
+
+@bp.post("/api/lessons/<int:lesson_id>/copy")
+@need(TEACHER)
+def lessons_copy(user, lesson_id):
+    import lessons
+    data = request.get_json(silent=True) or {}
+    try:
+        return jsonify({"ok": True, "id": lessons.copy(user, lesson_id, str(data.get("cls", "")))})
+    except AccountError as e:
+        return error(str(e))
+
+
+@bp.post("/api/topics/copy")
+@need(TEACHER)
+def topics_copy(user):
+    """Темы теории из одного своего класса в другой: все или выбранные (ids)."""
+    import theory
+    data = request.get_json(silent=True) or {}
+    ids = data.get("ids") if isinstance(data.get("ids"), list) else None
+    try:
+        copied, skipped = theory.copy(user, str(data.get("from_cls", "")), str(data.get("to_cls", "")), ids)
+    except (AccountError, ValueError, TypeError) as e:
+        return error(str(e) if isinstance(e, AccountError) else "Неверный запрос.")
+    return jsonify({"ok": True, "copied": copied, "skipped": skipped})
+
+
+@bp.post("/api/homework/<int:hw_id>/copy")
+@need(TEACHER)
+def homework_copy(user, hw_id):
+    data = request.get_json(silent=True) or {}
+    try:
+        cls, title, due = accounts.copy_homework(user["id"], hw_id, str(data.get("cls", "")))
+    except AccountError as e:
+        return error(str(e))
+    import reminders
+    reminders.safely(reminders.new_homework, cls, title, due or "")
+    return jsonify({"ok": True})
+
+
 @bp.get("/api/lesson-of-day")
 @need()
 def lesson_of_day(user):
@@ -773,3 +840,159 @@ def lesson_of_day(user):
     if user["role"] != STUDENT and not accounts.teaches(user["id"], cls):
         return not_my_class()
     return jsonify({"ok": True, "lesson": lessons.lesson_of_day(accounts.normalize_class(cls))})
+
+
+# ---------- Настройки и Telegram ----------
+
+@bp.get("/api/settings")
+@need()
+def settings_get(user):
+    import reminders
+    return jsonify({"ok": True, "settings": reminders.get_settings(user)})
+
+
+@bp.post("/api/settings")
+@need()
+def settings_save(user):
+    import reminders
+    return jsonify({"ok": True, "settings": reminders.save_settings(user, request.get_json(silent=True) or {})})
+
+
+@bp.post("/api/settings/telegram")
+@need()
+def telegram_link(user):
+    """Одноразовая ссылка на бота для подключения уведомлений."""
+    import reminders
+    if ratelimit.hit(f"tglink:{user['id']}", 10, 3600):
+        return error("Слишком много попыток. Попробуйте через час.", 429)
+    try:
+        return jsonify({"ok": True, **reminders.link_start(user)})
+    except AccountError as e:
+        return error(str(e))
+
+
+@bp.delete("/api/settings/telegram")
+@need()
+def telegram_unlink(user):
+    import reminders
+    reminders.unlink(user)
+    return jsonify({"ok": True})
+
+
+# ---------- Журнал успеваемости ----------
+
+@bp.get("/api/gradebook")
+@need(TEACHER)
+def gradebook_view(user):
+    import gradebook
+    a = request.args
+    try:
+        return jsonify({"ok": True, **gradebook.build(user, a.get("cls", ""), a.get("from"), a.get("to"))})
+    except AccountError as e:
+        return error(str(e))
+
+
+@bp.get("/api/gradebook.xlsx")
+@need(TEACHER)
+def gradebook_excel(user):
+    """Журнал файлом Excel (открывается ссылкой, поэтому GET; данные только читаются)."""
+    import gradebook
+    a = request.args
+    if ratelimit.hit(f"xlsx:{user['id']}", 30, 3600):
+        return error("Слишком много выгрузок. Попробуйте через час.", 429)
+    try:
+        content, name = gradebook.xlsx(user, a.get("cls", ""), a.get("from"), a.get("to"))
+    except AccountError as e:
+        return error(str(e))
+    response = send_file(io.BytesIO(content), as_attachment=True, download_name=name,
+                         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+# ---------- Картинки в заданиях и фото решений ----------
+
+@bp.post(IMAGE_UPLOAD)
+@need()
+def image_upload(user):
+    """Учитель — картинка к заданию, ученик — фото решения. Возвращает имя картинки."""
+    import images
+    if ratelimit.hit(f"img:{user['id']}", 60, 3600):
+        return error("Слишком много загрузок. Попробуйте через час.", 429)
+    file = request.files.get("image")
+    if file is None:
+        return error("Выберите картинку.")
+    try:
+        return jsonify({"ok": True, "name": images.save(user, file.read(images.MAX_BYTES + 1))})
+    except AccountError as e:
+        return error(str(e))
+
+
+@bp.get("/api/images/<name>")
+@need()
+def image_get(user, name):
+    import images
+    row = images.can_view(user, name)
+    if row is None or not os.path.exists(images.path(name)):
+        return error("Картинка не найдена.", 404)
+    response = send_file(images.path(name), mimetype="image/png" if name.endswith(".png") else "image/jpeg", max_age=3600)
+    response.headers["Cache-Control"] = "private, max-age=3600"
+    return response
+
+
+# ---------- Родители ----------
+
+@bp.post("/api/parent-code")
+@need(STUDENT)
+def parent_code(user):
+    """Ученик получает одноразовый код для родителя (7 дней)."""
+    import parents
+    if ratelimit.hit(f"pcode:{user['id']}", 10, 3600):
+        return error("Слишком много кодов подряд. Попробуйте через час.", 429)
+    return jsonify({"ok": True, **parents.new_code(user)})
+
+
+@bp.get("/api/parents")
+@need(STUDENT)
+def my_parents(user):
+    import parents
+    return jsonify({"ok": True, "parents": parents.parents_of(user)})
+
+
+@bp.delete("/api/parents/<int:parent_id>")
+@need(STUDENT)
+def unlink_parent(user, parent_id):
+    """Ребёнок может отвязать родителя — тот перестанет видеть его успеваемость."""
+    import parents
+    parents.unlink(user, parent_id)
+    return jsonify({"ok": True})
+
+
+@bp.get("/api/parent/children")
+@need(PARENT)
+def parent_children(user):
+    import parents
+    return jsonify({"ok": True, "children": parents.children(user)})
+
+
+@bp.post("/api/parent/link")
+@need(PARENT)
+def parent_link(user):
+    import parents
+    if ratelimit.hit(f"plink:{user['id']}", 10, 3600) or ratelimit.hit(f"plink-ip:{ip()}", 30, 3600):
+        return error("Слишком много попыток. Попробуйте через час.", 429)
+    try:
+        parents.link(user["id"], (request.get_json(silent=True) or {}).get("code"))
+    except AccountError as e:
+        return error(str(e))
+    return jsonify({"ok": True})
+
+
+@bp.get("/api/parent/child/<int:child_id>")
+@need(PARENT)
+def parent_child(user, child_id):
+    import parents
+    try:
+        return jsonify({"ok": True, **parents.summary(user, child_id)})
+    except AccountError as e:
+        return error(str(e), 404)

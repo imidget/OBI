@@ -36,6 +36,17 @@ def _clean_question(i, q):
         raise AccountError(f"В задании {i + 1} неизвестный тип ответа.")
     text = str(q.get("q", "")).strip()[:3000]
     tag = str(q.get("tag", "")).strip()[:60]
+    img = None
+    if q.get("img"):
+        import images
+        img = images.check_task_image(str(q["img"]))
+    item = _clean_question_body(i, q, kind, text, tag)
+    if item and img:
+        item["img"] = img
+    return item
+
+
+def _clean_question_body(i, q, kind, text, tag):
     if kind == "choice":
         options = [str(o).strip()[:300] for o in (q.get("options") or []) if str(o).strip()][:MAX_OPTIONS]
         if not text and not options:
@@ -192,6 +203,8 @@ def detail(user, lesson_id):
     result["questions"] = []
     for i, q in enumerate(questions):
         item = {"type": q["type"], "q": q["q"]}
+        if q.get("img"):
+            item["img"] = q["img"]
         if q["type"] == "choice":
             item["options"] = q["options"]
         if i in answers:  # уже ответил — можно показать, какой ответ был верным
@@ -260,3 +273,61 @@ def progress(teacher_row, lesson_id):
                      if r["idx"] < len(questions) and questions[r["idx"]]["type"] == "text"]
             result.append({"student": f"{s['surname']} {s['name']}", **_status(conn, s["id"], lesson_id, questions), "texts": texts})
     return sorted(result, key=lambda r: r["student"].lower())
+
+
+def live(teacher_row, lesson_id):
+    """Учителю во время урока: по каждому заданию — сколько ответили и сколько верно,
+    по каждому ученику — что он ответил. Для выбора из вариантов — сколько выбрали каждый вариант."""
+    row = _get(lesson_id)
+    _check_access(teacher_row, row)
+    questions = _questions(row)
+    with connect() as conn:
+        students = conn.execute("SELECT id, surname, name FROM users WHERE role = ? AND cls = ?", (STUDENT, row["cls"])).fetchall()
+        answers = {}
+        for a in conn.execute("SELECT user_id, idx, choice, correct, answer FROM lesson_answers WHERE lesson_id = ?", (lesson_id,)):
+            answers.setdefault(a["user_id"], {})[a["idx"]] = a
+    students = sorted(students, key=lambda s: (s["surname"].lower(), s["name"].lower()))
+    tasks = []
+    for i, q in enumerate(questions):
+        given = [answers[s["id"]][i] for s in students if i in answers.get(s["id"], {})]
+        item = {"idx": i, "type": q["type"], "q": q["q"], "answered": len(given),
+                "correct": sum(a["correct"] for a in given) if q["type"] != "text" else None}
+        if q["type"] == "choice":
+            item["options"] = q["options"]
+            item["right"] = q["correct"]
+            item["counts"] = [sum(1 for a in given if a["choice"] == k) for k in range(len(q["options"]))]
+        elif q["type"] == "number":
+            item["right"] = q["a"]
+        tasks.append(item)
+    rows = []
+    for s in students:
+        mine = answers.get(s["id"], {})
+        marks = []
+        for i, q in enumerate(questions):
+            a = mine.get(i)
+            if a is None:
+                marks.append(None)
+            elif q["type"] == "text":
+                marks.append({"state": "text", "answer": a["answer"]})
+            else:
+                marks.append({"state": "ok" if a["correct"] else "bad",
+                              "answer": a["answer"] if q["type"] == "number" else q["options"][a["choice"]]})
+        rows.append({"student": f"{s['surname']} {s['name']}", "marks": marks, "answered": len(mine)})
+    return {"id": row["id"], "title": row["title"], "cls": row["cls"], "students": len(students), "tasks": tasks, "rows": rows}
+
+
+def copy(teacher_row, lesson_id, to_cls):
+    """Копия урока (с заданиями и картинками) для другого своего класса. Ответы учеников не копируются."""
+    row = _get(lesson_id)
+    _check_access(teacher_row, row)
+    if not accounts.teaches(teacher_row["id"], to_cls or ""):
+        raise AccountError("Этот класс не закреплён за вами.")
+    to_cls = accounts.normalize_class(to_cls)
+    if to_cls == row["cls"]:
+        raise AccountError("Выберите другой класс.")
+    with connect() as conn:
+        cur = conn.execute(
+            "INSERT INTO lessons (cls, title, day, summary, video, questions, created_by, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (to_cls, row["title"], row["day"], row["summary"], row["video"], row["questions"], teacher_row["id"],
+             datetime.now().isoformat(timespec="seconds")))
+        return cur.lastrowid

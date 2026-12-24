@@ -10,7 +10,7 @@
 <body class="auth">
 <div id="auth"><div class="card">
 <h1 style="margin-bottom:.2em">Вектор успеха</h1>
-<div class="tabs" id="arole"><button data-r="student" class="on">Ученик</button><button data-r="teacher">Учитель</button></div>
+<div class="tabs" id="arole"><button data-r="student" class="on">Ученик</button><button data-r="teacher">Учитель</button><button data-r="parent">Родитель</button></div>
 <div class="tabs" id="amode"><button data-m="login" class="on">Вход</button><button data-m="reg">Регистрация</button></div>
 <div id="afields"></div>
 <p id="aerr" role="alert"></p>
@@ -54,6 +54,7 @@
 <div id="hwbank" style="max-height:230px;overflow:auto;border:1px solid var(--line);border-radius:12px;padding:6px 12px"></div>
 <details style="margin:10px 0"><summary style="cursor:pointer">Добавить своё задание (например, с <a href="https://fipi.ru" target="_blank" rel="noopener" style="color:var(--sage-d)">fipi.ru</a>)</summary>
 <textarea class="fld" id="hwcq" rows="3" placeholder="Текст задания" aria-label="Текст задания"></textarea>
+<div class="imgpick"><label class="btn alt">🖼 Картинка к заданию<input type="file" accept="image/*" id="hwcimg" hidden></label><span id="hwcimgview" class="meta"></span></div>
 <label style="display:flex;gap:8px;align-items:center;margin:6px 0"><input type="checkbox" id="hwctext"> Развёрнутый ответ — проверю сам (сочинение, решение с ходом)</label>
 <input class="fld" id="hwca" type="text" placeholder="Правильный ответ (число) — для автопроверки" aria-label="Правильный ответ">
 <button class="btn alt" id="hwcadd" type="button">Добавить в список</button></details>
@@ -137,11 +138,9 @@
 
 <section id="settings">
 <h1>Настройки</h1>
-<div class="card">
-<div class="sw"><label><input type="checkbox" checked> Напоминания об уроках</label></div>
-<div class="sw"><label><input type="checkbox"> Уведомления о рейтинге</label></div>
-<div class="sw"><label><input type="checkbox" id="dk"> Тёмная тема</label></div>
-</div></section>
+<div class="card"><h3>🎨 Оформление</h3><div class="sw"><label><input type="checkbox" id="dk"> Тёмная тема</label></div></div>
+<div id="setbox"></div>
+</section>
 
 <section id="profile"><h1>Профиль</h1><div class="card" id="pcard"></div></section>
 <section id="classpage"><button class="btn alt" data-go="home">Все классы</button>
@@ -150,6 +149,7 @@
 <div class="card"><h3>Домашнее задание</h3><p id="cphw"></p><br><button class="btn" data-go="homework">Добавить или посмотреть</button></div>
 <div class="card"><h3>Рейтинг класса</h3><div id="cplist"></div></div></div></section>
 <section id="students"><h1>Ученики</h1><div class="card" id="slist"></div></section>
+<section id="gradebook"></section>
 
 </main>
 <script src="script.js"></script>

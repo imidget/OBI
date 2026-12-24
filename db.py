@@ -204,6 +204,49 @@ CREATE TABLE IF NOT EXISTS topics (
 );
 CREATE INDEX IF NOT EXISTS topics_cls ON topics(cls, position);
 
+-- картинки к заданиям (учитель) и фото решений (ученик) — см. images.py
+CREATE TABLE IF NOT EXISTS images (
+    name     TEXT PRIMARY KEY,          -- случайное имя файла в logs/images
+    owner_id INTEGER NOT NULL,
+    kind     TEXT NOT NULL,             -- task | answer
+    cls      TEXT,                      -- класс ученика (для фото решений)
+    created  TEXT NOT NULL
+);
+
+-- родители: кто чей (ребёнок сам выдаёт код и может отвязать родителя) — см. parents.py
+CREATE TABLE IF NOT EXISTS parent_links (
+    parent_id  INTEGER NOT NULL,
+    student_id INTEGER NOT NULL,
+    created    TEXT NOT NULL,
+    PRIMARY KEY (parent_id, student_id)
+);
+-- одноразовые коды для родителей (действуют 7 дней)
+CREATE TABLE IF NOT EXISTS parent_codes (
+    code       TEXT PRIMARY KEY,
+    student_id INTEGER NOT NULL,
+    created    TEXT NOT NULL
+);
+
+-- личные настройки (тема, уведомления) и подключённый Telegram — см. reminders.py
+CREATE TABLE IF NOT EXISTS user_settings (
+    user_id    INTEGER PRIMARY KEY,
+    data       TEXT NOT NULL DEFAULT '{}',
+    tg_chat_id TEXT
+);
+-- одноразовые коды подключения Telegram (живут 30 минут)
+CREATE TABLE IF NOT EXISTS tg_links (
+    code    TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    created TEXT NOT NULL
+);
+-- какие уведомления уже ушли, чтобы не повторять: kind = 'due:<дз>:<срок>', 'msg:<ученик>', 'sub:<ученик>'
+CREATE TABLE IF NOT EXISTS sent_notes (
+    user_id INTEGER NOT NULL,
+    kind    TEXT NOT NULL,
+    at      TEXT NOT NULL,
+    PRIMARY KEY (user_id, kind)
+);
+
 -- ответы на вопросы урока: в зачёт идёт первый ответ
 CREATE TABLE IF NOT EXISTS lesson_answers (
     user_id   INTEGER NOT NULL,
@@ -281,6 +324,9 @@ def _upgrade(conn):
         conn.execute("ALTER TABLE homework ADD COLUMN link TEXT")
     if "student_id" not in hw_columns:  # ДЗ отдельному ученику (пусто — всему классу)
         conn.execute("ALTER TABLE homework ADD COLUMN student_id INTEGER")
+    sub_columns = {row[1] for row in conn.execute("PRAGMA table_info(submissions)")}
+    if "photos" not in sub_columns:  # фото решения к развёрнутому ответу (JSON-список имён)
+        conn.execute("ALTER TABLE submissions ADD COLUMN photos TEXT")
     la_columns = {row[1] for row in conn.execute("PRAGMA table_info(lesson_answers)")}
     if "answer" not in la_columns:  # текст ответа: число или развёрнутый ответ
         conn.execute("ALTER TABLE lesson_answers ADD COLUMN answer TEXT")

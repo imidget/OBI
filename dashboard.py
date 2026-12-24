@@ -61,7 +61,13 @@ def student(user):
         "favorites": favorites,
         "unread": teacher_chat.unread_count(user),
         "lesson": _lesson_of_day(user),
+        "reminders": _reminders(user),
     }
+
+
+def _reminders(user):
+    import reminders
+    return reminders.safely(reminders.site_reminders, user) or []
 
 
 def _lesson_of_day(user):

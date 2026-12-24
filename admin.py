@@ -43,6 +43,7 @@ def stats():
         return {
             "students": one("SELECT COUNT(*) FROM users WHERE role = 'student'"),
             "teachers": one("SELECT COUNT(*) FROM users WHERE role = 'teacher'"),
+            "parents": one("SELECT COUNT(*) FROM users WHERE role = 'parent'"),
             "classes": one("SELECT COUNT(DISTINCT cls) FROM users WHERE role = 'student'"),
             "homework": one("SELECT COUNT(*) FROM homework"),
             "messages": one("SELECT COUNT(*) FROM messages"),
@@ -64,7 +65,8 @@ def find_students(query):
     if len(query) < 2:
         return []
     with connect() as conn:
-        rows = conn.execute("SELECT id, surname, name, cls, pts, created FROM users WHERE role = 'student'").fetchall()
+        rows = conn.execute("SELECT id, role, surname, name, patronymic, cls, pts, created FROM users "
+                            "WHERE role IN ('student', 'parent')").fetchall()
     found = [dict(r) for r in rows if query in accounts.norm(f"{r['surname']} {r['name']}")]
     return sorted(found, key=lambda r: (r["surname"].lower(), r["name"].lower()))[:50]
 
@@ -73,17 +75,30 @@ def delete_user(user_id):
     """Удаляет аккаунт и всё, что принадлежит только ему."""
     with connect() as conn:
         for table, column in (("solved", "user_id"), ("points_log", "user_id"), ("extensions", "user_id"),
-                              ("purchases", "user_id"), ("attempts", "user_id"), ("favorites", "user_id"), ("lesson_answers", "user_id"), ("submissions", "user_id"),
+                              ("purchases", "user_id"), ("attempts", "user_id"), ("favorites", "user_id"), ("lesson_answers", "user_id"), ("submissions", "user_id"), ("user_settings", "user_id"), ("tg_links", "user_id"), ("sent_notes", "user_id"),
                               ("teacher_classes", "teacher_id"), ("messages", "student_id"),
+                              ("parent_links", "parent_id"), ("parent_links", "student_id"), ("parent_codes", "student_id"),
                               ("messages", "teacher_id")):
             conn.execute(f"DELETE FROM {table} WHERE {column} = ?", (user_id,))
+        # фото решений ученика удаляются вместе с аккаунтом (картинки к заданиям учителя остаются в заданиях)
+        import images
+        for row in conn.execute("SELECT name FROM images WHERE owner_id = ? AND kind = 'answer'", (user_id,)).fetchall():
+            try:
+                os.remove(images.path(row["name"]))
+            except OSError:
+                pass
+        conn.execute("DELETE FROM images WHERE owner_id = ? AND kind = 'answer'", (user_id,))
         conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
 
 
 def page(**extra):
     q = request.args.get("q", "")
+    import backup
+    backups = [{"name": b["name"], "size": backup._size(b["size"]), "created": b["created"].strftime("%d.%m.%Y %H:%M")}
+               for b in backup.list_backups()[:7]]
     return render_template("admin.html", stats=stats(), teachers=teachers(), invite=accounts.invite_code(),
-                           invite_from_env=not _invite_overridden(), q=q, students=find_students(q), **extra)
+                           invite_from_env=not _invite_overridden(), q=q, students=find_students(q),
+                           backups=backups, backup_copy=bool(backup.BACKUP_COPY_DIR), **extra)
 
 
 def _invite_overridden():
@@ -172,3 +187,31 @@ def admin_delete():
         return page(notice="Чтобы удалить аккаунт, впишите в поле слово «удалить».")
     delete_user(user_id)
     return page(notice=f"Аккаунт удалён: {accounts.display_name(user)}.")
+
+
+@bp.post("/admin/backup")
+def admin_backup():
+    """Сделать резервную копию сейчас."""
+    if not is_admin():
+        return redirect("/admin")
+    import backup
+    try:
+        info = backup.make("admin")
+    except Exception as e:
+        return page(notice=f"Копию сделать не удалось: {e}")
+    return page(notice=f"Копия создана: {info['name']} ({backup._size(info['size'])}, пользователей: {info['users']}).")
+
+
+@bp.get("/admin/backup/<name>")
+def admin_backup_download(name):
+    """Скачать копию к себе на компьютер — на случай, если сломается сам сервер."""
+    if not is_admin():
+        return redirect("/admin")
+    import backup
+    from flask import send_file
+    path = backup.path_of(name)
+    if path is None:
+        return "Копия не найдена.", 404
+    response = send_file(path, as_attachment=True, download_name=name, mimetype="application/zip")
+    response.headers["Cache-Control"] = "no-store"
+    return response

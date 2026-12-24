@@ -18,6 +18,12 @@ PORT = int(os.getenv("PORT", "8000"))
 THREADS = int(os.getenv("THREADS", "8"))  # сколько запросов обрабатывается одновременно
 
 if __name__ == "__main__":
+    import backup
+    import reminders
+    if backup.start_background():
+        print(f"Резервные копии: раз в сутки в {backup.BACKUP_DIR}")
+    if reminders.start_background():
+        print("Telegram: бот принимает подключения, напоминания о сроках включены")
     print(f"Сервер запущен: http://{HOST}:{PORT}  (потоков: {THREADS})")
     serve(app, host=HOST, port=PORT, threads=THREADS,
           channel_timeout=30,                 # обрывать «зависшие» соединения через 30 с

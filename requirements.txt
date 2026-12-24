@@ -4,3 +4,4 @@ python-dotenv
 waitress
 pillow
 tzdata; sys_platform == 'win32'
+openpyxl

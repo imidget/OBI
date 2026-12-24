@@ -21,6 +21,12 @@ TESTS = [
     ("Админка", "test_admin.py"),
     ("Уроки и теория", "test_lessons.py"),
     ("Гибкие домашние задания", "test_homework.py"),
+    ("Настройки и напоминания", "test_reminders.py"),
+    ("Журнал успеваемости", "test_gradebook.py"),
+    ("Картинки и фото решений", "test_images.py"),
+    ("Копирование между классами", "test_copy.py"),
+    ("Страница для родителей", "test_parents.py"),
+    ("Резервные копии", "test_backup.py"),
     ("Бот: 21 кейс (нужен GigaChat)", "run_tests.py"),
 ]
 

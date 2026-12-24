@@ -21,8 +21,8 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from db import connect
 
 MOSCOW = ZoneInfo("Europe/Moscow")
-STUDENT, TEACHER = "student", "teacher"
-MIN_PASSWORD = {STUDENT: 6, TEACHER: 10}
+STUDENT, TEACHER, PARENT = "student", "teacher", "parent"
+MIN_PASSWORD = {STUDENT: 6, TEACHER: 10, PARENT: 8}
 MAX_CLASS_SIZE = 40  # не больше 40 учеников в одном классе
 POINTS_ON_TIME, POINTS_LATE = 10, 5  # баллы за задание: вовремя / опоздание до 24 часов
 
@@ -58,6 +58,10 @@ def student_key(surname, name, cls):
 
 
 def teacher_key(surname, name, patronymic):
+    return f"{norm(surname)}|{norm(name)}|{norm(patronymic)}"
+
+
+def parent_key(surname, name, patronymic):
     return f"{norm(surname)}|{norm(name)}|{norm(patronymic)}"
 
 
@@ -135,6 +139,14 @@ def register(role, data):
             raise AccountError("Отчество — только буквы, до 40 символов.")
         key = teacher_key(surname, name, patronymic)
         fields = {"cls": None, "patronymic": patronymic or None}
+    elif role == PARENT:
+        import parents
+        parents.check_code(data.get("code"))  # родитель регистрируется только с кодом от ребёнка
+        patronymic = (data.get("patronymic") or "").strip()
+        if patronymic and not NAME_PATTERN.match(patronymic):
+            raise AccountError("Отчество — только буквы, до 40 символов.")
+        key = parent_key(surname, name, patronymic)
+        fields = {"cls": None, "patronymic": patronymic or None}
     else:
         raise AccountError("Неизвестная роль.")
 
@@ -159,7 +171,16 @@ def register(role, data):
             (role, key, surname, name, fields["patronymic"], fields["cls"],
              generate_password_hash(password), datetime.now().isoformat(timespec="seconds")),
         )
-        return conn.execute("SELECT * FROM users WHERE id = ?", (cur.lastrowid,)).fetchone()
+        new_id = cur.lastrowid
+    if role == PARENT:
+        import parents
+        try:
+            parents.link(new_id, data.get("code"))
+        except AccountError:
+            with connect() as conn:  # код успели использовать — аккаунт без ребёнка не оставляем
+                conn.execute("DELETE FROM users WHERE id = ?", (new_id,))
+            raise
+    return get_user(new_id)
 
 
 def login_key(role, data):
@@ -168,6 +189,8 @@ def login_key(role, data):
         return student_key(data.get("surname"), data.get("name"), data.get("cls"))
     if role == TEACHER:
         return teacher_key(data.get("surname"), data.get("name"), data.get("patronymic"))
+    if role == PARENT:
+        return parent_key(data.get("surname"), data.get("name"), data.get("patronymic"))
     raise AccountError("Неизвестная роль.")
 
 
@@ -252,8 +275,12 @@ def _clean_tasks(tasks):
         q, a = str(t.get("q", "")).strip(), str(t.get("a", "")).strip()
         kind = "text" if t.get("type") == "text" else "number"
         if q and (a or kind == "text"):
-            clean.append({"q": q[:2000], "a": a[:100] if kind == "number" else "", "s": str(t.get("s", "")).strip()[:2000],
-                          "type": kind})
+            item = {"q": q[:2000], "a": a[:100] if kind == "number" else "", "s": str(t.get("s", "")).strip()[:2000],
+                    "type": kind}
+            if t.get("img"):
+                import images
+                item["img"] = images.check_task_image(str(t["img"]))
+            clean.append(item)
     return clean[:50]
 
 
@@ -345,7 +372,7 @@ def list_homework(cls, with_answers, user_id=None):
                 "SELECT hw_id, idx FROM solved WHERE user_id = ?", (user_id,))}
             dues = {r["id"]: personal_due(conn, r, user_id) for r in rows}
             subs = {(r["hw_id"], r["idx"]): dict(r) for r in conn.execute(
-                "SELECT hw_id, idx, answer, status, comment FROM submissions WHERE user_id = ?", (user_id,))}
+                "SELECT hw_id, idx, answer, status, comment, photos FROM submissions WHERE user_id = ?", (user_id,))}
     result = []
     for r in rows:
         tasks = json.loads(r["tasks"])
@@ -353,9 +380,12 @@ def list_homework(cls, with_answers, user_id=None):
             view = []
             for i, t in enumerate(tasks):
                 item = {"q": t["q"], "type": t.get("type", "number"), "solved": (r["id"], i) in solved}
+                if t.get("img"):
+                    item["img"] = t["img"]
                 sub = subs.get((r["id"], i))
                 if sub:  # развёрнутый ответ: что отправил и что сказал учитель
-                    item.update(answer=sub["answer"], status=sub["status"], comment=sub["comment"])
+                    item.update(answer=sub["answer"], status=sub["status"], comment=sub["comment"],
+                                photos=json.loads(sub["photos"] or "[]"))
                 view.append(item)
             tasks = view
         item = {"id": r["id"], "title": r["title"], "text": r["text"], "due": r["due"], "tasks": tasks,
@@ -487,6 +517,25 @@ def teaches_student(teacher_id, student_id):
     return student is not None and student["role"] == STUDENT and teaches(teacher_id, student["cls"])
 
 
+def copy_homework(teacher_id, hw_id, to_cls):
+    """Копия ДЗ для другого своего класса: название, описание, срок, задания (с картинками).
+    Личное ДЗ копируется как задание всему классу. Возвращает (класс, название, срок)."""
+    if not teaches(teacher_id, to_cls or ""):
+        raise AccountError("Этот класс не закреплён за вами.")
+    to_cls = normalize_class(to_cls)
+    with connect() as conn:
+        hw = conn.execute("SELECT * FROM homework WHERE id = ?", (hw_id,)).fetchone()
+        if hw is None or not teaches(teacher_id, hw["cls"]):
+            raise AccountError("Задание не найдено.")
+        if hw["cls"] == to_cls:
+            raise AccountError("Выберите другой класс.")
+        conn.execute("INSERT INTO homework (cls, title, text, due, tasks, created_by, created, link, student_id) "
+                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)",
+                     (to_cls, hw["title"], hw["text"], hw["due"], hw["tasks"], teacher_id,
+                      datetime.now().isoformat(timespec="seconds"), hw["link"]))
+    return to_cls, hw["title"], hw["due"]
+
+
 def homework_class(hw_id):
     with connect() as conn:
         row = conn.execute("SELECT cls FROM homework WHERE id = ?", (hw_id,)).fetchone()
@@ -510,10 +559,13 @@ def progress(cls):
 
 # ---------- Развёрнутые ответы: ученик отправляет, учитель проверяет ----------
 
-def submit_text(user_row, hw_id, idx, answer):
+def submit_text(user_row, hw_id, idx, answer, photos=None):
+    """Развёрнутый ответ: текст, фото решения (до трёх) или и то и другое."""
+    import images
     answer = (answer or "").strip()
-    if not answer:
-        raise AccountError("Напишите ответ.")
+    photos = images.check_answer_photos(user_row, photos if isinstance(photos, list) else [])
+    if not answer and not photos:
+        raise AccountError("Напишите ответ или прикрепите фото решения.")
     if len(answer) > 10000:
         raise AccountError("Ответ слишком длинный: не больше 10 000 символов.")
     with connect() as conn:
@@ -527,9 +579,10 @@ def submit_text(user_row, hw_id, idx, answer):
                            (user_row["id"], hw_id, idx)).fetchone()
         if old and old["status"] == "accepted":
             raise AccountError("Ответ уже принят учителем.")
-        conn.execute("INSERT OR REPLACE INTO submissions (user_id, hw_id, idx, answer, status, comment, submitted_at) "
-                     "VALUES (?, ?, ?, ?, 'pending', NULL, ?)",
-                     (user_row["id"], hw_id, idx, answer, datetime.now(MOSCOW).isoformat(timespec="seconds")))
+        conn.execute("INSERT OR REPLACE INTO submissions (user_id, hw_id, idx, answer, status, comment, submitted_at, photos) "
+                     "VALUES (?, ?, ?, ?, 'pending', NULL, ?, ?)",
+                     (user_row["id"], hw_id, idx, answer, datetime.now(MOSCOW).isoformat(timespec="seconds"),
+                      json.dumps(photos)))
 
 
 def pending_submissions(teacher_id, cls):
@@ -547,7 +600,8 @@ def pending_submissions(teacher_id, cls):
         tasks = json.loads(r["tasks"])
         q = tasks[r["idx"]]["q"] if r["idx"] < len(tasks) else ""
         result.append({"student_id": r["user_id"], "student": f"{r['surname']} {r['name']}", "hw_id": r["hw_id"],
-                       "idx": r["idx"], "title": r["title"], "q": q, "answer": r["answer"], "submitted_at": r["submitted_at"]})
+                       "idx": r["idx"], "title": r["title"], "q": q, "answer": r["answer"], "submitted_at": r["submitted_at"],
+                       "photos": json.loads(r["photos"] or "[]")})
     return result
 
 

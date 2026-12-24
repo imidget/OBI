@@ -1,8 +1,8 @@
 const pages=[["home","Главная"],["lesson","Урок"],["rating","Рейтинг"],["review","Работа над ошибками"],["theory","Теория"],["practice","Практика"],["courses","Дополнительные курсы"],["homework","Домашнее задание"],["chat","Чат с преподавателем"],["motivation","Мотивация"],["gifts","Подарочки"],["favs","Избранное"],["sep"],["settings","Настройки"],["profile","Профиль"]];
 const nav=document.getElementById('nav');
-function buildNav(role){const p=pages.filter(x=>!(role=='teacher'&&(x[0]=='motivation'||x[0]=='favs'))).map(x=>x[0]=='chat'&&role=='teacher'?['chat','Чат с учениками']:x);if(role=='teacher')p.splice(1,0,["students","Ученики"]);
+function buildNav(role){if(role=='parent'){const p=[['home','Мой ребёнок'],['sep'],['settings','Настройки'],['profile','Профиль']];nav.innerHTML='<div class="navtop"><div class="logo">Вектор успеха</div><button class="navclose" data-act="navclose" aria-label="Свернуть меню" title="Свернуть меню">✕</button></div>'+p.map(x=>x[0]=="sep"?'<div class="sep"></div>':`<button data-go="${x[0]}"><span class="ni" aria-hidden="true">${x[0]=='home'?'👨‍👩‍👧':ICONS[x[0]]||''}</span><span class="nl">${x[1]}</span></button>`).join('')+'<div class="sep"></div><button data-act="out"><span class="ni" aria-hidden="true">🚪</span>Выйти</button>';buildTabbar(role);return}const p=pages.filter(x=>!(role=='teacher'&&(x[0]=='motivation'||x[0]=='favs'))).map(x=>x[0]=='chat'&&role=='teacher'?['chat','Чат с учениками']:x);if(role=='teacher')p.splice(1,0,["students","Ученики"],["gradebook","Журнал"]);
 nav.innerHTML='<div class="navtop"><div class="logo">Вектор успеха</div><button class="navclose" data-act="navclose" aria-label="Свернуть меню" title="Свернуть меню">✕</button></div>'+p.map(x=>x[0]=="sep"?'<div class="sep"></div>':`<button data-go="${x[0]}"><span class="ni" aria-hidden="true">${ICONS[x[0]]||''}</span><span class="nl">${x[1]}</span></button>`).join('')+'<div class="sep"></div><button data-act="out"><span class="ni" aria-hidden="true">🚪</span>Выйти</button>';buildTabbar(role)}
-function go(id){setNav(false);syncTabs(id);document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id==id));nav.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.go==id));scrollTo(0,0);if(cur&&cur.r=='teacher'){if(id=='rating'){rsel.value=curCls;renderRating()}if(id=='homework'){hwsel.value=curCls}}if(id=='homework')renderHW();if(id=='students')renderStudents();if(id=='chat')openChat();if(id=='home'&&cur&&cur.r=='teacher')renderTeacherHome().then(updateUnread);if(id=='gifts')renderGifts();if(id=='lesson')renderLessons();if(id=='theory'){topicOpen=null;topicPane='';renderTheory()}if(id=='review')renderReview();if(id=='motivation')renderMotivation();if(id=='favs')renderFavs();if(id=='profile'&&cur&&cur.r=='student')renderProfileExtras()}
+function go(id){setNav(false);syncTabs(id);document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id==id));nav.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.go==id));scrollTo(0,0);if(cur&&cur.r=='teacher'){if(id=='rating'){rsel.value=curCls;renderRating()}if(id=='homework'){hwsel.value=curCls}}if(id=='homework')renderHW();if(id=='students')renderStudents();if(id=='chat')openChat();if(id=='home'&&cur&&cur.r=='teacher')renderTeacherHome().then(updateUnread);if(id=='home'&&cur&&cur.r=='parent')renderParentHome();if(id=='profile'&&cur&&cur.r=='parent')renderParentProfile();if(id=='gifts')renderGifts();if(id=='lesson')renderLessons();if(id=='settings')renderSettings();if(id=='gradebook')renderGradebook();if(id=='theory'){topicOpen=null;topicPane='';renderTheory()}if(id=='review')renderReview();if(id=='motivation')renderMotivation();if(id=='favs')renderFavs();if(id=='profile'&&cur&&cur.r=='student')renderProfileExtras()}
 document.addEventListener('click',e=>{const t=e.target.closest('[data-go]');if(t)go(t.dataset.go)});
 // Уроки (раньше здесь были три вшитых вопроса) теперь создаёт учитель — см. раздел «Уроки» ниже
 // Банк заданий загружается с сервера (bank.py) после входа:
@@ -25,7 +25,7 @@ pin.addEventListener("keydown",e=>{if(e.key=="Enter")pchk.click()});
 pnext.onclick=()=>{if(!list().length)return;ti=(ti+1)%list().length;showT()};
 pprev.onclick=()=>{if(!list().length)return;ti=(ti-1+list().length)%list().length;showT()};
 // «Чат с преподавателем» теперь работает через сервер — см. раздел «Чат с преподавателем» ниже
-dk.onchange=()=>document.documentElement.dataset.theme=dk.checked?'dark':'light';
+dk.onchange=()=>{applyTheme(dk.checked?'dark':'light');if(cur)api('/api/settings','POST',{theme:dk.checked?'dark':'light'})}; // тема хранится на сервере
 
 
 // ======================================================================
@@ -54,7 +54,214 @@ async function api(path, method = 'GET', body) {
   }
 }
 
-function esc(t) { const p = document.createElement('p'); p.textContent = t ?? ''; return p.innerHTML }
+// ---------- Формулы: $...$ в тексте задания или конспекта → красивая формула (MathML) ----------
+// Поддерживается понятный набор: \frac{a}{b}, x^{2}, a_{1}, \sqrt{x}, \sqrt[3]{x}, \cdot, \le, \pi, ^\circ и т. п.
+// Браузер рисует формулы сам (MathML), внешние библиотеки не нужны.
+const MATH_SYMBOLS = { cdot: ['mo', '·'], times: ['mo', '×'], div: ['mo', '÷'], pm: ['mo', '±'], mp: ['mo', '∓'],
+  le: ['mo', '≤'], leq: ['mo', '≤'], ge: ['mo', '≥'], geq: ['mo', '≥'], ne: ['mo', '≠'], neq: ['mo', '≠'], approx: ['mo', '≈'],
+  infty: ['mi', '∞'], pi: ['mi', 'π'], alpha: ['mi', 'α'], beta: ['mi', 'β'], gamma: ['mi', 'γ'], delta: ['mi', 'δ'], Delta: ['mo', 'Δ'],
+  varphi: ['mi', 'φ'], phi: ['mi', 'φ'], lambda: ['mi', 'λ'], mu: ['mi', 'μ'], omega: ['mi', 'ω'], sigma: ['mi', 'σ'],
+  circ: ['mo', '°'], degree: ['mo', '°'], angle: ['mo', '∠'], triangle: ['mo', '△'], parallel: ['mo', '∥'], perp: ['mo', '⊥'],
+  in: ['mo', '∈'], cup: ['mo', '∪'], cap: ['mo', '∩'], to: ['mo', '→'], Rightarrow: ['mo', '⇒'], Leftrightarrow: ['mo', '⇔'],
+  sin: ['mi', 'sin'], cos: ['mi', 'cos'], tg: ['mi', 'tg'], ctg: ['mi', 'ctg'], log: ['mi', 'log'], lg: ['mi', 'lg'], ln: ['mi', 'ln'],
+  '%': ['mo', '%'], ',': ['mspace', ''], ';': ['mspace', ''], ' ': ['mspace', ''], '{': ['mo', '{'], '}': ['mo', '}'] };
+function texToMathML(src) {
+  let i = 0, depth = 0;
+  const peek = () => src[i];
+  const tag = (t, body, attrs = '') => `<${t}${attrs}>${body}</${t}>`;
+  function group() {           // {…} или один элемент
+    while (peek() == ' ') i++;
+    if (peek() == '{') {
+      i++;
+      const body = row('}');
+      if (peek() == '}') i++;
+      return tag('mrow', body);
+    }
+    return atom() || '<mrow></mrow>';
+  }
+  function command() {         // после «\»
+    let name = '';
+    if (/[a-zA-Z]/.test(peek() || '')) while (/[a-zA-Z]/.test(peek() || '')) name += src[i++];
+    else name = src[i++] || '';
+    if (name == 'frac' || name == 'dfrac') return tag('mfrac', group() + group());
+    if (name == 'sqrt') {
+      while (peek() == ' ') i++;
+      if (peek() == '[') { i++; const n = row(']'); if (peek() == ']') i++; const b = group(); return tag('mroot', b + tag('mrow', n)) }
+      return tag('msqrt', group());
+    }
+    if (name == 'text') { while (peek() == ' ') i++; if (peek() == '{') { i++; let t = ''; while (i < src.length && peek() != '}') t += src[i++]; i++; return tag('mtext', esc(t)) } }
+    if (name == 'left' || name == 'right') return atom() || '';
+    const sym = MATH_SYMBOLS[name];
+    if (sym) return sym[0] == 'mspace' ? '<mspace width="0.25em"></mspace>' : tag(sym[0], esc(sym[1]));
+    return tag('mtext', esc('\\' + name));
+  }
+  function atom() {
+    if (i >= src.length) return '';
+    const c = src[i];
+    if (c == '\\') { i++; return command() }
+    if (c == '{') return group();
+    if (/[0-9]/.test(c)) { let n = ''; while (/[0-9]/.test(peek() || '') || (/[.,]/.test(peek() || '') && /[0-9]/.test(src[i + 1] || ''))) n += src[i++]; return tag('mn', esc(n)) }
+    if (/[a-zA-Zа-яА-ЯёЁ]/.test(c)) { i++; return tag('mi', esc(c)) }
+    i++;
+    if (c == '-') return tag('mo', '−');
+    if (c == '*') return tag('mo', '·');
+    if (c == "'") return tag('mo', '′');
+    return tag('mo', esc(c));
+  }
+  function row(stop) {
+    if (++depth > 30) { i = src.length; return '' }
+    let out = '';
+    while (i < src.length && peek() != stop) {
+      if (peek() == ' ') { i++; continue }
+      if (peek() == '}' || peek() == ']') { i++; continue }  // лишняя скобка — пропускаем
+      let base = atom();
+      for (;;) {                  // степень и индекс: x^2, a_1, a_1^2
+        while (peek() == ' ') i++;
+        if (peek() == '^' || peek() == '_') {
+          const first = src[i++], a = group();
+          while (peek() == ' ') i++;
+          if ((peek() == '^' || peek() == '_') && peek() != first) {
+            i++; const b = group();
+            base = first == '_' ? tag('msubsup', base + a + b) : tag('msubsup', base + b + a);
+          } else base = tag(first == '^' ? 'msup' : 'msub', (base || '<mrow></mrow>') + a);
+        } else break;
+      }
+      out += base;
+    }
+    depth--;
+    return out;
+  }
+  return '<math>' + row(null) + '</math>';
+}
+// Текст с формулами: обычный текст экранируется, $…$ становится формулой
+function mathText(t) {
+  const s = String(t ?? '');
+  if (!s.includes('$')) return esc(s);
+  return s.split(/(\$[^$\n]{1,600}\$)/).map(part => part.length > 2 && part[0] == '$' && part.endsWith('$')
+    ? `<span class="formula">${texToMathML(part.slice(1, -1))}</span>` : esc(part)).join('');
+}
+
+// ---------- Оформление конспекта: заголовки, жирный, списки, «правило» в рамке ----------
+// Простая разметка, которую удобно набирать кнопками:
+//   # Заголовок   ## Подзаголовок   **жирный**   *курсив*   ==выделение==
+//   - пункт списка   1. пункт по порядку   > правило в рамке   --- разделитель   $формула$
+function inlineFmt(s) {
+  return String(s).split(/(\$[^$\n]{1,600}\$)/).map(part => part.length > 2 && part[0] == '$' && part.endsWith('$')
+    ? `<span class="formula">${texToMathML(part.slice(1, -1))}</span>`
+    : esc(part).replace(/\*\*([^*\n]+?)\*\*/g, '<b>$1</b>')
+               .replace(/(^|[^*])\*([^*\s][^*\n]*?)\*(?!\*)/g, '$1<i>$2</i>')
+               .replace(/==([^=\n]+?)==/g, '<mark>$1</mark>')).join('');
+}
+function formatNote(text) {
+  const out = [];
+  let list = null, quote = null, para = [];
+  const flushPara = () => { if (para.length) { out.push(`<p>${para.map(inlineFmt).join('<br>')}</p>`); para = [] } };
+  const flushList = () => { if (list) { out.push(`<${list.tag}>${list.items.map(x => `<li>${inlineFmt(x)}</li>`).join('')}</${list.tag}>`); list = null } };
+  const flushQuote = () => { if (quote) { out.push(`<div class="note-rule">${quote.map(inlineFmt).join('<br>')}</div>`); quote = null } };
+  const flushAll = () => { flushPara(); flushList(); flushQuote() };
+  for (const raw of String(text ?? '').split('\n')) {
+    const line = raw.replace(/\s+$/, '');
+    let m;
+    if (!line.trim()) { flushAll(); continue }
+    if ((m = line.match(/^(#{1,2})\s+(.+)/))) { flushAll(); out.push(m[1].length == 1 ? `<h3 class="note-h">${inlineFmt(m[2])}</h3>` : `<h4 class="note-h2">${inlineFmt(m[2])}</h4>`); continue }
+    if (/^\s*-{3,}\s*$/.test(line)) { flushAll(); out.push('<hr class="note-hr">'); continue }
+    if ((m = line.match(/^>\s?(.*)/))) { flushPara(); flushList(); (quote = quote || []).push(m[1]); continue }
+    if ((m = line.match(/^\s*[-•*]\s+(.+)/))) { flushPara(); flushQuote(); if (!list || list.tag != 'ul') { flushList(); list = { tag: 'ul', items: [] } } list.items.push(m[1]); continue }
+    if ((m = line.match(/^\s*\d{1,3}[.)]\s+(.+)/))) { flushPara(); flushQuote(); if (!list || list.tag != 'ol') { flushList(); list = { tag: 'ol', items: [] } } list.items.push(m[1]); continue }
+    flushList(); flushQuote(); para.push(line);
+  }
+  flushAll();
+  return out.join('');
+}
+// Кнопки оформления над конспектом: оборачивают выделенное или ставят метку в начало строк
+const FMT_BTNS = [['Заголовок', 'Заголовок', 'line', '# '], ['Подзаголовок', 'Подзаголовок', 'line', '## '], ['<b>Ж</b>', 'Жирный', 'wrap', '**'],
+  ['<i>К</i>', 'Курсив', 'wrap', '*'], ['<mark>Выделить</mark>', 'Выделить маркером', 'wrap', '=='], ['• Список', 'Список', 'line', '- '],
+  ['1. Список', 'Нумерованный список', 'num', ''], ['📌 Правило', 'Правило в рамке', 'line', '> '], ['—', 'Разделитель', 'insert', '\n---\n']];
+function attachFormat(el, onChange) {
+  if (!el || el.dataset.fmtOn) return;
+  el.dataset.fmtOn = '1';
+  const bar = document.createElement('div');
+  bar.className = 'mathbar fmtbar';
+  bar.setAttribute('role', 'toolbar');
+  bar.setAttribute('aria-label', 'Оформление текста');
+  bar.innerHTML = FMT_BTNS.map(([label, title], k) => `<button type="button" data-fb="${k}" title="${title}" aria-label="${title}">${label}</button>`).join('');
+  el.before(bar);
+  bar.addEventListener('mousedown', e => e.preventDefault());
+  bar.addEventListener('click', e => {
+    const b = e.target.closest('[data-fb]');
+    if (!b) return;
+    const [, , kind, mark] = FMT_BTNS[+b.dataset.fb];
+    const v = el.value, a = el.selectionStart ?? v.length, z = el.selectionEnd ?? a;
+    let start = a, end = z, insert;
+    if (kind == 'wrap') {
+      const sel = v.slice(a, z) || 'текст';
+      insert = mark + sel + mark;
+      el.value = v.slice(0, a) + insert + v.slice(z);
+      el.setSelectionRange(a + mark.length, a + mark.length + sel.length);
+    } else if (kind == 'insert') {
+      el.value = v.slice(0, a) + mark + v.slice(z);
+      el.setSelectionRange(a + mark.length, a + mark.length);
+    } else {  // метка в начало каждой выделенной строки
+      start = v.lastIndexOf('\n', a - 1) + 1;
+      end = v.indexOf('\n', z); if (end < 0) end = v.length;
+      let n = 0;
+      const lines = v.slice(start, end).split('\n').map(l => {
+        const clean = l.replace(/^(#{1,2}\s+|[-•*]\s+|\d{1,3}[.)]\s+|>\s?)/, '');
+        return (kind == 'num' ? `${++n}. ` : mark) + clean;
+      }).join('\n');
+      el.value = v.slice(0, start) + lines + v.slice(end);
+      el.setSelectionRange(start + lines.length, start + lines.length);
+    }
+    el.focus();
+    el.dispatchEvent(new Event('input'));
+    if (onChange) onChange();
+  });
+}
+
+// Панель формул над полем учителя и предпросмотр «как увидят ученики»
+const MATH_BTNS = [['a/b', 'Дробь', '\\frac{□}{□}'], ['x²', 'Степень', '^{□}'], ['x₁', 'Нижний индекс', '_{□}'],
+  ['√', 'Квадратный корень', '\\sqrt{□}'], ['ⁿ√', 'Корень n-й степени', '\\sqrt[□]{□}'], ['·', 'Умножить', '\\cdot '],
+  ['÷', 'Разделить', '\\div '], ['≤', 'Меньше или равно', '\\le '], ['≥', 'Больше или равно', '\\ge '], ['≠', 'Не равно', '\\ne '],
+  ['±', 'Плюс-минус', '\\pm '], ['π', 'Число пи', '\\pi '], ['°', 'Градусы', '^\\circ '], ['∠', 'Угол', '\\angle '], ['△', 'Треугольник', '\\triangle ']];
+function attachMath(el, rich) {
+  if (!el || el.dataset.mathOn) return;
+  el.dataset.mathOn = '1';
+  const bar = document.createElement('div');
+  bar.className = 'mathbar';
+  bar.setAttribute('role', 'toolbar');
+  bar.setAttribute('aria-label', 'Вставить формулу');
+  bar.innerHTML = MATH_BTNS.map(([label, title], k) => `<button type="button" data-mb="${k}" title="${title}" aria-label="${title}">${label}</button>`).join('')
+    + '<span class="mathhint">формулы — между знаками $…$</span>';
+  const prev = document.createElement('div');
+  prev.className = 'mathprev';
+  el.before(bar);
+  el.after(prev);
+  const update = rich
+    ? () => { prev.innerHTML = el.value.trim() ? '<div class="meta" style="margin-bottom:4px">Как увидят ученики:</div><div class="note">' + formatNote(el.value) + '</div>' : ''; prev.classList.add('rich') }
+    : () => { prev.innerHTML = el.value.includes('$') ? '<span class="meta">Как увидят ученики:</span> ' + mathText(el.value) : '' };
+  el.addEventListener('input', update);
+  update();
+  bar.addEventListener('mousedown', e => e.preventDefault());  // не забирать курсор из поля
+  bar.addEventListener('click', e => {
+    const b = e.target.closest('[data-mb]');
+    if (!b) return;
+    const tpl = MATH_BTNS[+b.dataset.mb][2];
+    const v = el.value, a = el.selectionStart ?? v.length, z = el.selectionEnd ?? a, sel = v.slice(a, z);
+    const inside = (v.slice(0, a).match(/\$/g) || []).length % 2 == 1;   // курсор уже внутри $…$
+    let snip = tpl.replace('□', sel ? sel : '\u0000').replace(/□/g, '');
+    if (!inside) snip = '$' + snip + '$';
+    let caret = snip.indexOf('\u0000');
+    snip = snip.replace('\u0000', '');
+    if (caret < 0) caret = inside ? snip.length : snip.length - 1;
+    el.value = v.slice(0, a) + snip + v.slice(z);
+    el.focus();
+    el.setSelectionRange(a + caret, a + caret);
+    update();
+  });
+}
+
+// Экранирует текст для вставки в HTML — и в текст, и в значения атрибутов (кавычки тоже)
+function esc(t) { return String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;') }
 const fmtD = d => d ? d.split('-').reverse().join('.') : '';
 // Склонение: plural(5, 'день', 'дня', 'дней') → «дней»
 const plural = (n, a, b, c) => n % 10 == 1 && n % 100 != 11 ? a : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? b : c;
@@ -65,7 +272,7 @@ let role = 'student', mode = 'login';
 function fields() {
   if (role === 'student') return [['surname', 'Фамилия', 'text'], ['name', 'Имя', 'text'], ['cls', 'Класс (например, 9Б)', 'text'], ['pw', 'Пароль', 'password']];
   const f = [['surname', 'Фамилия', 'text'], ['name', 'Имя', 'text'], ['patronymic', 'Отчество (если есть)', 'text', true], ['pw', 'Пароль', 'password']];
-  if (mode === 'reg') f.push(['code', 'Код приглашения для учителя', 'text']);
+  if (mode === 'reg') f.push(role === 'parent' ? ['code', 'Код от ребёнка (в его «Профиле» → «Код для родителя»)', 'text'] : ['code', 'Код приглашения для учителя', 'text']);
   return f;
 }
 // Подсказки браузеру для автозаполнения
@@ -94,14 +301,26 @@ asub.onclick = async () => {
 };
 
 // ---------- Вход и выход ----------
+let parentChild = null;         // у родителя: какой ребёнок выбран
+let mySettings = null;          // настройки вошедшего: тема, уведомления, Telegram
 let cur = null, curCls = '';   // cur = {r: роль, user: данные с сервера}
 
 async function enter(user) {
   if (user.must_change) return showMustChange(user); // вошёл по временному паролю
   cur = { r: user.role, user };
   document.body.classList.remove('auth');
+  loadSettings(); // тема и уведомления — с сервера, одинаковые на всех устройствах
   loadBank(); // условия заданий (учителю — с ответами)
   buildNav(user.role);
+  if (user.role == 'parent') {
+    hello.textContent = 'Добрый день, ' + [user.name, user.patronymic].filter(Boolean).join(' ');
+    hsub.textContent = 'Успеваемость вашего ребёнка. Здесь можно только смотреть — ничего не изменится.';
+    rsw.hidden = true; hwform.hidden = true;
+    pcard.innerHTML = `<h3 style="margin:0">${esc([user.surname, user.name, user.patronymic].filter(Boolean).join(' '))}</h3><span style="color:var(--mute)">Родитель</span>`;
+    go('home');
+    setNav(true);
+    return;
+  }
   if (user.role == 'teacher') {
     // Учителя приветствуем по имени и отчеству: «Добрый день, Мария Петровна»
     hello.textContent = 'Добрый день, ' + [user.name, user.patronymic].filter(Boolean).join(' ');
@@ -359,7 +578,7 @@ cin.onkeydown = e => { if (e.key == 'Enter') sendChat() };
 
 // Счётчик непрочитанных рядом с пунктом меню «Чат с преподавателем»
 async function updateUnread() {
-  if (!cur) return;
+  if (!cur || cur.r == 'parent') return;
   const r = await api('/api/messages/unread');
   if (!r.ok) return;
   const label = cur.r == 'teacher' ? 'Чат с учениками' : 'Чат с преподавателем';
@@ -437,8 +656,9 @@ function showMustChange(user) {
 
 function logoutView() {
   cur = null;
+  mySettings = null; applyTheme('light'); setbox.innerHTML = ''; parentChild = null; ['pkids', 'pparents'].forEach(id => { const el = document.getElementById(id); if (el) el.remove() });
   setNav(false);
-  chatStudent = null; chatTeacher = null; chatClass = ''; chatLastId = 0; msgs.innerHTML = ''; chatPicker.innerHTML = ''; myClasses = []; curCls = ''; studCls = ''; giftCls = '';
+  chatStudent = null; chatTeacher = null; chatClass = ''; chatLastId = 0; msgs.innerHTML = ''; chatPicker.innerHTML = ''; myClasses = []; curCls = ''; studCls = ''; giftCls = ''; document.getElementById('gradebook').innerHTML = '';
   giftsSection.innerHTML = ''; pcard.innerHTML = ''; reviewSection.innerHTML = ''; favsSection.innerHTML = ''; motivationSection.innerHTML = '';
   favSet = new Set(); reviewCls = ''; lessonCls = ''; openLessonId = null; topicOpen = null; topicPane = ''; lessonSection.innerHTML = ''; theorySection.innerHTML = ''; // данные прошлого пользователя не остаются на странице // чужая переписка не остаётся на экране
   T = []; showT(); // банк учителя с ответами не остаётся в памяти страницы
@@ -478,6 +698,7 @@ function avatarHTML(u, size) {
 async function renderProfileExtras() {
   const box = document.getElementById('pextras');
   if (!box || !cur || cur.r != 'student') return;
+  renderParentCodeCard();
   const [g, h] = await Promise.all([api('/api/gifts'), api('/api/points/history')]);
   const owned = code => g.ok && g.items.some(i => i.code == code && i.owned);
   let html = '';
@@ -554,7 +775,7 @@ const favsSection = document.getElementById('favs');
 async function renderFavs() {
   const items = await loadFavs();
   favsSection.innerHTML = `<h1>Избранное</h1><p style="color:var(--mute)">Отмечайте задания звёздочкой ☆ в «Практике» и «Домашнем задании» — они соберутся здесь.</p>` + (items.length
-    ? `<div class="card">${items.map((f, i) => `<div class="rank"${i == items.length - 1 ? ' style="border:0"' : ''}><span style="flex:1"><span class="tag" style="margin-right:6px">${esc(f.title)}</span>${esc(f.q)}</span><button class="btn alt" data-open="${f.kind}:${f.hw_id}:${f.idx}">Открыть</button><button class="fav" data-fav="${f.kind}:${f.hw_id}:${f.idx}" aria-label="Убрать из избранного">★</button></div>`).join('')}</div>`
+    ? `<div class="card">${items.map((f, i) => `<div class="rank"${i == items.length - 1 ? ' style="border:0"' : ''}><span style="flex:1"><span class="tag" style="margin-right:6px">${esc(f.title)}</span>${mathText(f.q)}</span><button class="btn alt" data-open="${f.kind}:${f.hw_id}:${f.idx}">Открыть</button><button class="fav" data-fav="${f.kind}:${f.hw_id}:${f.idx}" aria-label="Убрать из избранного">★</button></div>`).join('')}</div>`
     : emptyState('⭐', 'В избранном пока пусто', 'Нажмите ☆ рядом с заданием в «Практике» или «Домашнем задании» — оно появится здесь.', 'Перейти в «Практику»', 'practice'));
 }
 
@@ -570,14 +791,14 @@ async function renderReview() {
     const r = await api('/api/mistakes?cls=' + encodeURIComponent(reviewCls));
     const items = r.ok ? r.items : [];
     reviewSection.innerHTML = `<h1>Работа над ошибками</h1><p style="color:var(--mute)">Задания ДЗ, на которых класс ошибается чаще всего, — подсказка, что стоит разобрать на уроке.</p><label>Класс <select class="fld" id="reviewsel" style="max-width:200px">${myClasses.map(c => `<option${c == reviewCls ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></label>` + (items.length
-      ? `<div class="card" style="margin-top:12px;overflow-x:auto"><table><tr><th>Задание</th><th>Ошиблись учеников</th><th>Неверных ответов</th></tr>${items.map(m => `<tr><td><span class="tag" style="margin-right:6px">${esc(m.title)}, №${m.idx + 1}</span>${esc(m.q)}<div style="color:var(--mute);font-size:14px">Ответ: ${esc(m.a)}</div></td><td>${m.students}</td><td>${m.wrong}</td></tr>`).join('')}</table></div>`
+      ? `<div class="card" style="margin-top:12px;overflow-x:auto"><table><tr><th>Задание</th><th>Ошиблись учеников</th><th>Неверных ответов</th></tr>${items.map(m => `<tr><td><span class="tag" style="margin-right:6px">${esc(m.title)}, №${m.idx + 1}</span>${mathText(m.q)}<div style="color:var(--mute);font-size:14px">Ответ: ${esc(m.a)}</div></td><td>${m.students}</td><td>${m.wrong}</td></tr>`).join('')}</table></div>`
       : '<div style="margin-top:12px">' + emptyState('✅', 'Ошибок пока нет', 'Когда ученики класса ответят на задания ДЗ неверно, здесь появятся задания, которые стоит разобрать.', 'Выдать ДЗ', 'homework') + '</div>');
     return;
   }
   const r = await api('/api/review');
   const items = r.ok ? r.items : [];
   reviewSection.innerHTML = `<h1>Работа над ошибками</h1><p style="color:var(--mute)">Задания, где был неверный ответ. Когда решите верно, задание пропадёт из списка.</p>` + (items.length
-    ? `<div class="grid">${items.map(m => `<div class="card"><h3>${esc(m.title)}${m.kind == 'hw' ? `, задание ${m.idx + 1}` : ''}</h3><p style="color:var(--ink)">${esc(m.q)}</p><p>Ваш последний ответ: «${esc(m.last_answer)}»${m.tries > 1 ? ` · попыток: ${m.tries}` : ''}</p><br><button class="btn alt" data-open="${m.kind}:${m.hw_id || 0}:${m.idx}">Решить ещё раз</button></div>`).join('')}</div>`
+    ? `<div class="grid">${items.map(m => `<div class="card"><h3>${esc(m.title)}${m.kind == 'hw' ? `, задание ${m.idx + 1}` : ''}</h3><p style="color:var(--ink)">${mathText(m.q)}</p><p>Ваш последний ответ: «${esc(m.last_answer)}»${m.tries > 1 ? ` · попыток: ${m.tries}` : ''}</p><br><button class="btn alt" data-open="${m.kind}:${m.hw_id || 0}:${m.idx}">Решить ещё раз</button></div>`).join('')}</div>`
     : emptyState('✅', 'Исправлять нечего', 'Все задания, где были ошибки, уже решены верно. Так держать!', 'Потренироваться в «Практике»', 'practice'));
 }
 reviewSection.addEventListener('change', e => { if (e.target.id == 'reviewsel') { reviewCls = e.target.value; renderReview() } });
@@ -618,6 +839,7 @@ function lessonStatusTag(st) {
 
 async function renderLessons() {
   if (!cur) return;
+  stopLive();
   if (!lessonKeep) openLessonId = null;
   lessonKeep = false;
   if (openLessonId) return renderLesson(openLessonId);
@@ -637,15 +859,15 @@ async function renderLesson(id) {
   let quiz = '';
   if (l.questions.length) {
     if (teacher) {
-      quiz = `<div class="card"><h3>✏️ Задания на урок</h3>${l.questions.map((q, i) => `<div style="border-top:1px solid var(--line);padding:10px 0;margin-top:8px"><p style="color:var(--ink);margin:0"><b>${i + 1}.</b> ${q.tag ? `<span class="tag">${esc(q.tag)}</span> ` : ''}<span style="white-space:pre-wrap">${esc(q.q)}</span></p>${
-        q.type == 'choice' ? q.options.map((o, k) => `<div class="opt${k == q.correct ? ' ok' : ''}" style="cursor:default">${esc(o)}</div>`).join('')
+      quiz = `<div class="card"><h3>✏️ Задания на урок</h3>${l.questions.map((q, i) => `<div style="border-top:1px solid var(--line);padding:10px 0;margin-top:8px"><p style="color:var(--ink);margin:0"><b>${i + 1}.</b> ${q.tag ? `<span class="tag">${esc(q.tag)}</span> ` : ''}<span style="white-space:pre-wrap">${mathText(q.q)}</span></p>${taskImg(q.img)}${
+        q.type == 'choice' ? q.options.map((o, k) => `<div class="opt${k == q.correct ? ' ok' : ''}" style="cursor:default">${mathText(o)}</div>`).join('')
         : q.type == 'number' ? `<div class="meta" style="margin-top:6px">Ответ числом: <b>${esc(q.a)}</b></div>`
         : '<div class="meta" style="margin-top:6px">Развёрнутый ответ — ответы видны в «Кто прошёл»</div>'}</div>`).join('')}</div>`;
     } else {
       quiz = `<div class="card" id="lquiz"></div>`;
     }
   }
-  lessonSection.innerHTML = `<div class="row" style="justify-content:flex-start;gap:10px;flex-wrap:wrap"><button class="btn alt" data-lessons-back>← Все уроки</button>${teacher ? `<span class="tag">${esc(l.cls)}</span>` : ''}</div>
+  lessonSection.innerHTML = `<div class="row" style="justify-content:flex-start;gap:10px;flex-wrap:wrap"><button class="btn alt" data-lessons-back>← Все уроки</button>${teacher ? `<span class="tag">${esc(l.cls)}</span>${l.questions.length ? `<button class="btn" data-live="${l.id}">▶ Урок в реальном времени</button>` : ''}` : ''}</div>
 <h1 style="margin-top:14px">${esc(l.title)}</h1><p style="color:var(--mute)">${l.day ? fmtD(l.day) : ''}</p>
 ${l.summary ? `<div class="card" style="margin-bottom:14px"><h3>📘 Конспект</h3><div style="white-space:pre-wrap;color:var(--ink)">${esc(l.summary)}</div></div>` : ''}
 ${l.video ? `<div class="card" style="margin-bottom:14px"><h3>🎬 Видео</h3><p>Откроется в новой вкладке.</p><br><a class="btn" href="${esc(l.video)}" target="_blank" rel="noopener noreferrer">▶ Смотреть видео</a></div>` : ''}
@@ -656,11 +878,11 @@ ${quiz}`;
 // Задания урока по одному. После ответа сервер говорит, верно ли.
 const answeredQ = q => q.choice !== undefined || q.answer !== undefined;
 function quizResultRow(q, i) {
-  if (q.type == 'text') return `<div class="list-row"><span class="ni" aria-hidden="true">📝</span><div class="grow"><b>${i + 1}. ${esc(q.q)}</b><div class="meta" style="white-space:pre-wrap">Ваш ответ: ${esc(q.answer)}</div><div class="meta">Развёрнутый ответ прочитает учитель</div></div></div>`;
+  if (q.type == 'text') return `<div class="list-row"><span class="ni" aria-hidden="true">📝</span><div class="grow"><b>${i + 1}. ${mathText(q.q)}</b><div class="meta" style="white-space:pre-wrap">Ваш ответ: ${esc(q.answer)}</div><div class="meta">Развёрнутый ответ прочитает учитель</div></div></div>`;
   const ok = q.type == 'number' ? q.is_correct : q.choice == q.correct;
   const mine = q.type == 'number' ? q.answer : q.options[q.choice];
   const right = q.type == 'number' ? q.right : q.options[q.correct];
-  return `<div class="list-row"><span class="ni" aria-hidden="true">${ok ? '✔️' : '❌'}</span><div class="grow"><b>${i + 1}. ${esc(q.q)}</b><div class="meta">Ваш ответ: ${esc(mine)}${ok ? '' : ' · верно: ' + esc(right)}</div></div></div>`;
+  return `<div class="list-row"><span class="ni" aria-hidden="true">${ok ? '✔️' : '❌'}</span><div class="grow"><b>${i + 1}. ${mathText(q.q)}</b><div class="meta">Ваш ответ: ${q.type == 'choice' ? mathText(mine) : esc(mine)}${ok ? '' : ' · верно: ' + (q.type == 'choice' ? mathText(right) : esc(right))}</div></div></div>`;
 }
 function renderQuiz(l) {
   const box = document.getElementById('lquiz');
@@ -672,10 +894,10 @@ function renderQuiz(l) {
     return;
   }
   const q = l.questions[next];
-  const input = q.type == 'choice' ? `<div>${q.options.map((o, k) => `<button class="opt" data-lopt="${k}">${esc(o)}</button>`).join('')}</div>`
+  const input = q.type == 'choice' ? `<div>${q.options.map((o, k) => `<button class="opt" data-lopt="${k}">${mathText(o)}</button>`).join('')}</div>`
     : q.type == 'number' ? `<div class="row" style="margin-top:8px"><input type="text" inputmode="decimal" class="fld" style="margin:0" data-lans placeholder="Ответ числом" aria-label="Ответ числом"><button class="btn" data-lsend>Ответить</button></div>`
     : `<textarea class="fld" rows="5" data-lans placeholder="Ваш развёрнутый ответ" aria-label="Развёрнутый ответ"></textarea><button class="btn" data-lsend>Отправить ответ</button>`;
-  box.innerHTML = `<div class="row"><h3>❓ Задание</h3><span class="tag">${next + 1} / ${l.questions.length}</span></div><p style="color:var(--ink);font-size:17px;white-space:pre-wrap">${esc(q.q)}</p>${input}<div class="row" style="margin-top:12px"><span data-lres style="color:var(--mute)"></span><button class="btn" data-lnext hidden>Дальше</button></div>`;
+  box.innerHTML = `<div class="row"><h3>❓ Задание</h3><span class="tag">${next + 1} / ${l.questions.length}</span></div><p style="color:var(--ink);font-size:17px;white-space:pre-wrap">${mathText(q.q)}</p>${taskImg(q.img)}${input}<div class="row" style="margin-top:12px"><span data-lres style="color:var(--mute)"></span><button class="btn" data-lnext hidden>Дальше</button></div>`;
   const done = () => {
     const btn = box.querySelector('[data-lnext]');
     btn.hidden = false;
@@ -733,8 +955,55 @@ async function renderTeacherLessons() {
 <div id="lbank" style="max-height:340px;overflow:auto">${T.length ? T.map((t, i) => `<label style="display:flex;gap:10px;align-items:flex-start;margin:8px 0;color:var(--ink)"><input type="checkbox" data-lb="${i}"><span><span class="tag" style="margin-right:6px">${esc(t.tag)}</span>${esc(t.q)}</span></label>`).join('') : '<p>Банк заданий пока пуст.</p>'}</div></details>
 <div id="lqs"></div><button class="btn alt" type="button" id="laddq">+ Своё задание</button>
 <p id="lerr" style="color:var(--bad);min-height:1.4em;margin:10px 0 4px"></p><button class="btn" id="lsave">Сохранить урок</button></details>
-${list.length ? `<div class="card">${list.map(l => `<div class="list-row"><span class="ni" aria-hidden="true">📖</span><div class="grow"><b class="go" data-open-lesson="${l.id}" role="button" tabindex="0" style="cursor:pointer;text-decoration:underline">${esc(l.title)}</b><div class="meta">${l.day ? fmtD(l.day) : 'без даты'}${l.questions ? ` · заданий: ${l.questions} · прошли ${l.done} из ${l.students}` : ''}</div><div data-lprog="${l.id}"></div></div><div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">${l.questions ? `<button class="btn alt" data-lwho="${l.id}">Кто прошёл</button>` : ''}<button class="btn alt" data-ldel="${l.id}">Удалить</button></div></div>`).join('')}</div>`
+${list.length ? `<div class="card">${list.map(l => `<div class="list-row"><span class="ni" aria-hidden="true">📖</span><div class="grow"><b class="go" data-open-lesson="${l.id}" role="button" tabindex="0" style="cursor:pointer;text-decoration:underline">${esc(l.title)}</b><div class="meta">${l.day ? fmtD(l.day) : 'без даты'}${l.questions ? ` · заданий: ${l.questions} · прошли ${l.done} из ${l.students}` : ''}</div><div data-lprog="${l.id}"></div></div><div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">${l.questions ? `<button class="btn alt" data-lwho="${l.id}">Кто прошёл</button>` : ''}${copyBtn('lesson', l.id, lessonCls)}<button class="btn alt" data-ldel="${l.id}">Удалить</button></div></div>`).join('')}</div>`
     : emptyState('📖', `Уроков для ${esc(lessonCls)} пока нет`, 'Создайте первый урок в форме выше — он станет «уроком дня» для класса.', '', '')}`;
+}
+
+// ---------- Урок в реальном времени: кто ответил и сколько верно, обновляется сам ----------
+let liveId = null, liveTimer = null, liveData = null, liveProjector = false, liveShowRight = false;
+function stopLive() { clearInterval(liveTimer); liveTimer = null; liveId = null; liveData = null; liveProjector = false; liveShowRight = false }
+async function pollLive() {
+  if (!liveId || !cur || cur.r != 'teacher' || !document.getElementById('lesson').classList.contains('on')) return stopLive();
+  const r = await api(`/api/lessons/${liveId}/live`);
+  if (!liveId) return;
+  if (!r.ok) { stopLive(); return renderLessons() }
+  liveData = r;
+  drawLive();
+}
+function startLive(id) {
+  stopLive();
+  liveId = id;
+  lessonSection.innerHTML = '<p>Загружаю…</p>';
+  pollLive();
+  liveTimer = setInterval(pollLive, 5000);
+}
+const pctOf = (a, b) => b ? Math.round(a / b * 100) : 0;
+let liveTextsOpen = false;  // раскрытый список развёрнутых ответов не сворачивается при обновлении
+function drawLive() {
+  const d = liveData;
+  if (!d) return;
+  const det = lessonSection.querySelector('[data-live-texts]');
+  if (det) liveTextsOpen = det.open;
+  const proj = liveProjector, showRight = !proj || liveShowRight;
+  const answeredAll = d.rows.filter(r => r.answered >= d.tasks.length).length;
+  const card = t => {
+    const quality = t.correct == null ? '' : `<div class="live-ok ${pctOf(t.correct, t.answered) >= 70 ? 'good' : pctOf(t.correct, t.answered) >= 40 ? 'mid' : 'bad'}">Верно: <b>${t.answered ? pctOf(t.correct, t.answered) + '%' : '—'}</b>${proj ? '' : ` (${t.correct} из ${t.answered})`}</div>`;
+    const opts = t.type == 'choice' ? `<div class="live-opts">${t.options.map((o, k) => `<div class="live-opt${showRight && k == t.right ? ' right' : ''}"><span class="lo-text">${showRight && k == t.right ? '✓ ' : ''}${mathText(o)}</span><span class="lo-bar"><i style="width:${pctOf(t.counts[k], t.answered)}%"></i></span><b>${t.counts[k]}</b></div>`).join('')}</div>`
+      : t.type == 'number' ? (showRight ? `<div class="meta">Правильный ответ: <b>${esc(t.right)}</b></div>` : '')
+      : `<div class="meta">${proj ? 'Развёрнутый ответ' : 'Развёрнутый ответ — тексты ниже, под таблицей учеников'}</div>`;
+    return `<div class="card live-task"><div class="row"><b>Задание ${t.idx + 1}</b><span class="tag">ответили ${t.answered} из ${d.students}</span></div><p class="live-q">${mathText(t.q)}</p><div class="bar"><i style="width:${pctOf(t.answered, d.students)}%"></i></div>${quality}${opts}</div>`;
+  };
+  const mark = (m, i) => !m ? '<td class="lm-none" title="Ещё не ответил">·</td>'
+    : m.state == 'text' ? `<td class="lm-text" title="${esc(m.answer)}">📝</td>`
+    : `<td class="lm-${m.state}" title="Ответ: ${esc(m.answer)}">${m.state == 'ok' ? '✔' : '✖'}</td>`;
+  const table = proj ? '' : `<h3 style="margin:18px 0 8px">Ученики</h3><div class="gb-wrap"><table class="gb live-table"><thead><tr><th class="gb-name">Ученик</th>${d.tasks.map(t => `<th>${t.idx + 1}</th>`).join('')}<th>Готово</th></tr></thead><tbody>${d.rows.map(r => `<tr><th class="gb-name">${esc(r.student)}</th>${r.marks.map(mark).join('')}<td>${r.answered}/${d.tasks.length}</td></tr>`).join('')}</tbody></table></div>
+${d.rows.some(r => r.marks.some(m => m && m.state == 'text')) ? `<details class="card" style="margin-top:12px" data-live-texts${liveTextsOpen ? ' open' : ''}><summary style="cursor:pointer;font-weight:600">📝 Развёрнутые ответы</summary>${d.tasks.filter(t => t.type == 'text').map(t => `<p style="margin-top:10px"><b>Задание ${t.idx + 1}.</b> ${mathText(t.q)}</p>${d.rows.filter(r => r.marks[t.idx]).map(r => `<div style="background:var(--bg);border-radius:10px;padding:8px 10px;margin:4px 0"><div class="meta">${esc(r.student)}</div><div style="white-space:pre-wrap;color:var(--ink)">${esc(r.marks[t.idx].answer)}</div></div>`).join('') || '<p class="meta">Пока никто не ответил.</p>'}`).join('')}</details>` : ''}
+<p class="meta" style="margin-top:8px">✔ верно · ✖ неверно · 📝 развёрнутый ответ · «·» ещё не ответил. Наведите на значок, чтобы увидеть ответ.</p>`;
+  lessonSection.innerHTML = `<div class="${proj ? 'live projector' : 'live'}">
+<div class="row" style="justify-content:flex-start;gap:8px;flex-wrap:wrap"><button class="btn alt" data-live-exit>← К уроку</button><button class="btn alt" data-live-proj aria-pressed="${proj}">${proj ? '✕ Выйти из режима проектора' : '🖥 На проектор'}</button>${proj ? `<button class="btn alt" data-live-right aria-pressed="${liveShowRight}">${liveShowRight ? 'Скрыть ответы' : 'Показать правильные ответы'}</button>` : ''}</div>
+<h1 style="margin-top:14px">${esc(d.title)} <span class="tag">${esc(d.cls)}</span></h1>
+<p class="meta"><span class="live-dot" aria-hidden="true"></span> Обновляется само каждые 5 секунд · ответили на всё: <b>${answeredAll} из ${d.students}</b>${proj ? ' · имена учеников на проекторе скрыты' : ''}</p>
+<div class="live-grid">${d.tasks.map(card).join('')}</div>${table}</div>`;
 }
 
 // Своё задание: текст и способ ответа — числом, развёрнуто или вариантами
@@ -747,11 +1016,13 @@ function addQuestionBlock() {
   div.style.cssText = 'margin:8px 0;padding:12px;background:var(--bg)';
   div.innerHTML = `<div class="row"><b>Своё задание</b><button class="btn alt" type="button" data-lrmq style="padding:4px 12px">Удалить</button></div>
 <textarea class="fld" data-qtext rows="3" placeholder="Условие задачи" aria-label="Условие задачи"></textarea>
+<div class="imgpick"><label class="btn alt">🖼 Картинка к заданию<input type="file" accept="image/*" data-qimg-in hidden></label><span data-qimg-view class="meta"></span></div>
 <label>Как ученик отвечает <select class="fld" data-qtype style="max-width:260px"><option value="number">Числом (проверится сам)</option><option value="text">Развёрнутый ответ</option><option value="choice">Выбор из вариантов</option></select></label>
 <div data-show="number"><input class="fld" data-qa placeholder="Правильный ответ, например 16 или 0,25" aria-label="Правильный ответ"></div>
 <div data-show="text" hidden><p class="meta" style="margin:6px 0">Ученик напишет ответ своими словами, вы увидите его в «Кто прошёл».</p></div>
 <div data-show="choice" hidden><p class="meta" style="margin:6px 0">Отметьте кружком правильный вариант.</p><div data-opts></div><button class="btn alt" type="button" data-laddopt style="padding:4px 12px">+ вариант</button></div>`;
   document.getElementById('lqs').appendChild(div);
+  attachMath(div.querySelector('[data-qtext]'));
   for (let i = 0; i < 3; i++) addOption(div);
   div.querySelector('[data-qtext]').focus();
 }
@@ -769,15 +1040,33 @@ lessonSection.addEventListener('change', e => {
     block.querySelectorAll('[data-show]').forEach(x => x.hidden = x.dataset.show != e.target.value);
   }
   if (e.target.matches('[data-lb]')) document.getElementById('lbankn').textContent = lessonSection.querySelectorAll('[data-lb]:checked').length;
+  if (e.target.matches('[data-qimg-in]')) {  // картинка к своему заданию урока
+    const block = e.target.closest('[data-q]'), view = block.querySelector('[data-qimg-view]'), f = e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    view.textContent = 'Загружаю…';
+    uploadImage(f).then(r => {
+      if (!r.ok) { view.textContent = r.error; return }
+      block.dataset.img = r.name;
+      view.innerHTML = `<span class="thumb"><img src="${imgUrl(r.name)}" alt="Картинка к заданию"><button type="button" class="thumb-rm" data-qimg-rm aria-label="Убрать картинку">✕</button></span>`;
+    });
+  }
 });
 lessonSection.addEventListener('click', async e => {
-  if (e.target.closest('[data-lessons-back]')) { openLessonId = null; return renderLessons() }
+  if (e.target.closest('[data-lessons-back]')) { stopLive(); openLessonId = null; return renderLessons() }
+  const lv = e.target.closest('[data-live]');
+  if (lv) return startLive(+lv.dataset.live);
+  if (e.target.closest('[data-live-exit]')) { const id = liveId; stopLive(); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); return renderLesson(id) }
+  if (e.target.closest('[data-live-proj]')) { liveProjector = !liveProjector; liveShowRight = false; drawLive(); if (liveProjector && lessonSection.requestFullscreen) lessonSection.requestFullscreen().catch(() => {}); else if (!liveProjector && document.fullscreenElement) document.exitFullscreen().catch(() => {}); return }
+  if (e.target.closest('[data-live-right]')) { liveShowRight = !liveShowRight; return drawLive() }
   if (!cur || cur.r != 'teacher') return;
   if (e.target.closest('#laddq')) return addQuestionBlock();
   const addOpt = e.target.closest('[data-laddopt]');
   if (addOpt) return addOption(addOpt.closest('[data-q]'));
   const rmq = e.target.closest('[data-lrmq]');
   if (rmq) return rmq.closest('[data-q]').remove();
+  const qir = e.target.closest('[data-qimg-rm]');
+  if (qir) { const b = qir.closest('[data-q]'); delete b.dataset.img; b.querySelector('[data-qimg-view]').innerHTML = ''; return }
   const del = e.target.closest('[data-ldel]');
   if (del) {
     if (!confirm('Удалить урок? Ответы учеников на его задания тоже удалятся.')) return;
@@ -792,21 +1081,21 @@ lessonSection.addEventListener('click', async e => {
     const rows = r.ok ? r.students : [];
     const score = x => x.graded ? `${x.score} из ${x.graded}` : 'ответил';
     box.innerHTML = rows.length
-      ? `<table style="margin-top:8px">${rows.map(x => `<tr><td>${esc(x.student)}</td><td>${x.done ? `<span class="tag" style="background:var(--ok);color:#fff">${score(x)}</span>` : x.answered ? `<span class="tag">отвечено ${x.answered} из ${x.total}</span>` : '<span class="tag" style="background:var(--rose)">не начал</span>'}</td></tr>${x.texts && x.texts.length ? `<tr><td colspan="2">${x.texts.map(t => `<div style="background:var(--bg);border-radius:10px;padding:8px 10px;margin:4px 0"><div class="meta">Задание ${t.idx + 1}: ${esc(t.q)}</div><div style="white-space:pre-wrap;color:var(--ink)">${esc(t.answer)}</div></div>`).join('')}</td></tr>` : ''}`).join('')}</table>`
+      ? `<table style="margin-top:8px">${rows.map(x => `<tr><td>${esc(x.student)}</td><td>${x.done ? `<span class="tag" style="background:var(--ok);color:#fff">${score(x)}</span>` : x.answered ? `<span class="tag">отвечено ${x.answered} из ${x.total}</span>` : '<span class="tag" style="background:var(--rose)">не начал</span>'}</td></tr>${x.texts && x.texts.length ? `<tr><td colspan="2">${x.texts.map(t => `<div style="background:var(--bg);border-radius:10px;padding:8px 10px;margin:4px 0"><div class="meta">Задание ${t.idx + 1}: ${mathText(t.q)}</div><div style="white-space:pre-wrap;color:var(--ink)">${esc(t.answer)}</div></div>`).join('')}</td></tr>` : ''}`).join('')}</table>`
       : '<p>В классе пока нет учеников.</p>';
     return;
   }
   if (e.target.closest('#lsave')) {
     const fromBank = [...lessonSection.querySelectorAll('[data-lb]:checked')].map(i => { const t = T[+i.dataset.lb]; return { type: 'number', q: t.q, a: t.a, s: t.s || '', tag: t.tag } });
     const own = [...document.querySelectorAll('#lqs [data-q]')].map(b => {
-      const type = b.querySelector('[data-qtype]').value, q = b.querySelector('[data-qtext]').value;
-      if (type == 'number') return { type, q, a: b.querySelector('[data-qa]').value };
-      if (type == 'text') return { type, q };
+      const type = b.querySelector('[data-qtype]').value, q = b.querySelector('[data-qtext]').value, img = b.dataset.img || '';
+      if (type == 'number') return { type, q, a: b.querySelector('[data-qa]').value, img };
+      if (type == 'text') return { type, q, img };
       // Варианты считаются по порядку без пустых — поправим номер правильного ответа
       const options = [...b.querySelectorAll('[data-opt]')].map(i => i.value);
       const marked = +((b.querySelector('input[type=radio]:checked') || {}).value || 0);
       const kept = options.map((o, i) => [o.trim(), i]).filter(x => x[0]);
-      return { type, q, options: kept.map(x => x[0]), correct: Math.max(0, kept.findIndex(x => x[1] == marked)) };
+      return { type, q, options: kept.map(x => x[0]), correct: Math.max(0, kept.findIndex(x => x[1] == marked)), img };
     });
     const body = { cls: lessonCls, title: ltitle.value, day: lday.value, questions: [...fromBank, ...own] };
     lsave.disabled = true;
@@ -866,7 +1155,7 @@ function renderStudentTopic(t) {
     ? `<div class="card tile go${topicPane == key ? ' on' : ''}" data-tpane="${key}" role="button" tabindex="0" aria-pressed="${topicPane == key}"><h3>${icon} ${name}</h3><p>${hint}</p></div>`
     : `<div class="card tile" style="opacity:.6"><h3>${icon} ${name}</h3><p>Учитель ещё не добавил</p></div>`;
   const pane = topicPane == 'summary' && t.summary
-    ? `<div class="card" style="margin-top:14px"><h3>📘 Конспект</h3><div style="white-space:pre-wrap;color:var(--ink)">${esc(t.summary)}</div></div>`
+    ? `<div class="card" style="margin-top:14px"><h3>📘 Конспект</h3><div class="note">${formatNote(t.summary)}</div></div>`
     : topicPane == 'video' && t.video
     ? `<div class="card" style="margin-top:14px"><h3>🎬 Видеоурок</h3>${videoPlayer(t)}</div>`
     : '';
@@ -887,7 +1176,13 @@ async function renderTeacherTheory() {
   }
   theorySection.innerHTML = `<h1>Теория</h1><p style="color:var(--mute)">Темы по программе класса ${esc(lessonCls)}. Нажмите на тему, чтобы добавить конспект и видеоурок.</p>`
     + (myClasses.length > 1 ? `<label>Класс <select class="fld" id="theorysel" style="max-width:200px">${myClasses.map(c => `<option${c == lessonCls ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></label>` : '')
-    + `<div class="card" style="margin:12px 0"><div class="row" style="gap:8px"><input class="fld" id="tnew" style="margin:0" placeholder="Новая тема, например: Дроби и проценты" aria-label="Название новой темы"><button class="btn" id="tadd">Добавить тему</button></div><p id="terr" style="color:var(--bad);min-height:1.2em;margin:6px 0 0"></p></div>`
+    + `<div class="card" style="margin:12px 0"><div class="row" style="gap:8px"><input class="fld" id="tnew" style="margin:0" placeholder="Новая тема, например: Дроби и проценты" aria-label="Название новой темы"><button class="btn" id="tadd">Добавить тему</button></div><p id="terr" style="color:var(--bad);min-height:1.2em;margin:6px 0 0"></p>
+${list.length && otherClasses(lessonCls).length ? `<details id="tcopy"><summary style="cursor:pointer;font-weight:600">📋 Скопировать темы в другой класс</summary>
+<label style="display:block;margin-top:8px">В класс <select class="fld" id="tcopycls" style="max-width:200px">${otherClasses(lessonCls).map(c => `<option>${esc(c)}</option>`).join('')}</select></label>
+<div class="meta" style="margin:6px 0">Отметьте темы — скопируются вместе с конспектом и видео. Темы с таким же названием в том классе пропускаются.</div>
+<label style="display:block;margin:4px 0"><input type="checkbox" id="tcopyall" checked> <b>Все темы</b></label>
+${list.map(t => `<label style="display:block;margin:4px 0 4px 18px"><input type="checkbox" data-tcopy="${t.id}" checked> ${esc(t.title)}</label>`).join('')}
+<button class="btn" id="tcopygo" style="margin-top:8px">Скопировать</button> <span id="tcopymsg" class="meta" role="status"></span></details>` : ''}</div>`
     + (list.length
       ? `<div class="card">${list.map((t, i) => `<div class="list-row"><span class="ni" aria-hidden="true">${i + 1}</span><div class="grow go" data-topic="${t.id}" role="button" tabindex="0" style="cursor:pointer"><b>${esc(t.title)}</b><div class="meta">${t.summary ? '📘 конспект есть' : '📘 конспекта нет'} · ${t.video ? '🎬 видео есть' : '🎬 видео нет'}</div></div><div style="display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end"><button class="btn alt" data-tmove="up" data-id="${t.id}" aria-label="Выше" title="Выше" ${i == 0 ? 'disabled' : ''} style="padding:6px 12px">↑</button><button class="btn alt" data-tmove="down" data-id="${t.id}" aria-label="Ниже" title="Ниже" ${i == list.length - 1 ? 'disabled' : ''} style="padding:6px 12px">↓</button><button class="btn alt" data-tdel="${t.id}">Удалить</button></div></div>`).join('')}</div>`
       : emptyState('📘', `Тем для ${esc(lessonCls)} пока нет`, 'Добавьте темы по программе в поле выше — потом к каждой можно прикрепить конспект и видеоурок.', '', ''));
@@ -895,7 +1190,7 @@ async function renderTeacherTheory() {
 
 function renderTopic(t) {
   const pane = topicPane == 'summary'
-    ? `<div class="card" style="margin-top:14px"><h3>📘 Конспект</h3><textarea class="fld" id="tsummary" rows="14" placeholder="Главное по теме: определения, правила, примеры. Ученики увидят конспект в разделе «Теория»." aria-label="Конспект">${esc(t.summary)}</textarea><div class="row"><span id="tmsg" class="meta"></span><button class="btn" id="tsavesum">Сохранить конспект</button></div></div>`
+    ? `<div class="card" style="margin-top:14px"><h3>📘 Конспект</h3><textarea class="fld" id="tsummary" rows="14" placeholder="Главное по теме: определения, правила, примеры. Оформляйте кнопками сверху: заголовки, списки, правило в рамке, формулы." aria-label="Конспект">${esc(t.summary)}</textarea><div class="row"><span id="tmsg" class="meta"></span><button class="btn" id="tsavesum">Сохранить конспект</button></div></div>`
     : topicPane == 'video'
     ? `<div class="card" style="margin-top:14px"><h3>🎬 Видеоурок</h3><p class="meta" style="margin:4px 0 8px">Вставьте ссылку на видео с YouTube, RuTube или VK Видео (или на файл .mp4) — оно появится на сайте плеером.</p><div class="row" style="gap:8px"><input class="fld" id="tvideo" style="margin:0" value="${esc(t.video || '')}" placeholder="https://rutube.ru/video/…" aria-label="Ссылка на видео"><button class="btn" id="tsavevid">Сохранить</button></div><p id="tmsg" class="meta" style="min-height:1.2em"></p>${t.video ? `${t.embed ? '' : '<p class="meta">Этот сайт нельзя показать плеером — ученики откроют видео по ссылке.</p>'}${videoPlayer(t)}<p style="margin-top:10px"><button class="btn alt" id="tdelvid">Убрать видео</button></p>` : ''}</div>`
     : '';
@@ -905,9 +1200,16 @@ function renderTopic(t) {
 <div class="card tile go${topicPane == 'summary' ? ' on' : ''}" data-tpane="summary" role="button" tabindex="0" aria-pressed="${topicPane == 'summary'}"><h3>📘 Конспект</h3><p>${t.summary ? 'Добавлен — нажмите, чтобы изменить' : 'Ещё не добавлен'}</p></div>
 <div class="card tile go${topicPane == 'video' ? ' on' : ''}" data-tpane="video" role="button" tabindex="0" aria-pressed="${topicPane == 'video'}"><h3>🎬 Видеоурок</h3><p>${t.video ? 'Прикреплён — нажмите, чтобы посмотреть' : 'Ещё не прикреплён'}</p></div>
 </div>${pane}`;
+  const ts = document.getElementById('tsummary');
+  attachFormat(ts);     // сверху — оформление, под ним — формулы
+  attachMath(ts, true);
 }
 
-theorySection.addEventListener('change', e => { if (e.target.id == 'theorysel') { lessonCls = e.target.value; topicOpen = null; renderTheory() } });
+theorySection.addEventListener('change', e => {
+  if (e.target.id == 'theorysel') { lessonCls = e.target.value; topicOpen = null; renderTheory() }
+  if (e.target.id == 'tcopyall') theorySection.querySelectorAll('[data-tcopy]').forEach(c => c.checked = e.target.checked);
+  if (e.target.matches('[data-tcopy]')) { const all = theorySection.querySelectorAll('[data-tcopy]'); document.getElementById('tcopyall').checked = [...all].every(c => c.checked) }
+});
 theorySection.addEventListener('keydown', e => {
   const t = e.target.closest('[data-topic],[data-tpane]');
   if (t && (e.key == 'Enter' || e.key == ' ')) { e.preventDefault(); t.click() }
@@ -925,6 +1227,14 @@ theorySection.addEventListener('click', async e => {
   }
   const msg = text => { const m = document.getElementById('tmsg'); if (m) m.textContent = text };
   if (e.target.closest('[data-topics-back]')) { topicOpen = null; topicPane = ''; return renderTeacherTheory() }
+  if (e.target.closest('#tcopygo')) {
+    const ids = [...theorySection.querySelectorAll('[data-tcopy]:checked')].map(c => +c.dataset.tcopy), msg = document.getElementById('tcopymsg');
+    if (!ids.length) { msg.textContent = 'Отметьте хотя бы одну тему.'; return }
+    const to = document.getElementById('tcopycls').value;
+    const r = await api('/api/topics/copy', 'POST', { from_cls: lessonCls, to_cls: to, ids });
+    msg.textContent = r.ok ? `✓ В ${to} скопировано: ${r.copied}${r.skipped ? `, пропущено (уже есть): ${r.skipped}` : ''}` : r.error;
+    return;
+  }
   if (e.target.closest('#tadd')) {
     const r = await api('/api/topics', 'POST', { cls: lessonCls, title: document.getElementById('tnew').value });
     if (!r.ok) { document.getElementById('terr').textContent = r.error; return }
@@ -950,6 +1260,240 @@ theorySection.addEventListener('click', async e => {
   if (e.target.closest('#tsavesum')) return save({ summary: document.getElementById('tsummary').value }, 'Сохранено ✓');
   if (e.target.closest('#tsavevid')) return save({ video: document.getElementById('tvideo').value.trim() }, 'Сохранено ✓');
   if (e.target.closest('#tdelvid')) return save({ video: '' }, 'Видео убрано');
+});
+
+// ---------- Настройки: тема и уведомления (хранятся на сервере) ----------
+function applyTheme(t) { document.documentElement.dataset.theme = t; dk.checked = t == 'dark' }
+async function loadSettings() {
+  const r = await api('/api/settings');
+  if (!r.ok || !cur) return;
+  mySettings = r.settings;
+  applyTheme(mySettings.theme);
+}
+
+let tgWait = null;   // пока пользователь подключает Telegram — проверяем, получилось ли
+async function renderSettings() {
+  if (!cur) return;
+  const r = await api('/api/settings');
+  if (!r.ok) return;
+  const st = mySettings = r.settings, tg = st.telegram, student = cur.r == 'student';
+  applyTheme(st.theme);
+  const flags = student
+    ? [['remind_new_hw', 'Новое домашнее задание', 'Сообщим, как только учитель выдаст задание'],
+       ['remind_deadline', 'Напоминание о сроке сдачи', 'Накануне срока после 16:00, если задание ещё не сделано. На главной тоже появится напоминание']]
+    : [['tg_messages', 'Новые сообщения учеников', 'Без текста сообщения — только кто написал и ссылка на сайт'],
+       ['tg_submissions', 'Развёрнутые ответы на проверку', 'Когда ученик отправит ответ, который проверяете вы']];
+  setbox.innerHTML = `<div class="card" style="margin-top:14px"><h3>🔔 Уведомления</h3>
+${flags.map(([k, name, hint]) => `<div class="sw" style="display:block;margin:10px 0"><label><input type="checkbox" data-flag="${k}" ${st[k] ? 'checked' : ''}> ${name}</label><div style="margin:2px 0 0 26px;color:var(--mute);font-size:14px">${hint}</div></div>`).join('')}
+</div>
+<div class="card" style="margin-top:14px"><h3>✈️ Telegram</h3>${
+    !tg.available ? '<p>Уведомления в Telegram пока не включены на сервере школы.</p>'
+    : tg.linked ? `<p><span class="tag" style="background:var(--ok);color:#fff">Подключён</span> Уведомления приходят в Telegram.</p><button class="btn alt" id="tgoff">Отключить Telegram</button>`
+    : `<p>Подключите Telegram, чтобы уведомления приходили на телефон. Откроется бот школы — нажмите в нём «Запустить».</p><button class="btn" id="tgon">Подключить Telegram</button><p id="tgmsg" class="meta" style="min-height:1.2em;margin-top:8px"></p>`}</div>`;
+}
+setbox.addEventListener('change', async e => {
+  const f = e.target.closest('[data-flag]');
+  if (!f) return;
+  const r = await api('/api/settings', 'POST', { [f.dataset.flag]: f.checked });
+  if (r.ok) mySettings = r.settings; else f.checked = !f.checked;
+});
+setbox.addEventListener('click', async e => {
+  if (e.target.closest('#tgon')) {
+    const r = await api('/api/settings/telegram', 'POST', {});
+    const msg = document.getElementById('tgmsg');
+    if (!r.ok) { msg.textContent = r.error; return }
+    window.open(r.url, '_blank', 'noopener');
+    msg.innerHTML = `Если бот не открылся — <a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer" style="color:var(--sage-d)">откройте ссылку</a>. Ждём подключения…`;
+    clearInterval(tgWait);
+    let tries = 0;
+    tgWait = setInterval(async () => {  // 5 минут проверяем, нажал ли «Запустить»
+      if (++tries > 100 || !cur || !document.getElementById('settings').classList.contains('on')) return clearInterval(tgWait);
+      const s2 = await api('/api/settings');
+      if (s2.ok && s2.settings.telegram.linked) { clearInterval(tgWait); renderSettings() }
+    }, 3000);
+  }
+  if (e.target.closest('#tgoff')) {
+    if (!confirm('Отключить уведомления в Telegram?')) return;
+    await api('/api/settings/telegram', 'DELETE', {});
+    renderSettings();
+  }
+});
+
+// ---------- Копирование в другой класс: ДЗ, урок, темы теории ----------
+const otherClasses = from => myClasses.filter(c => c != from);
+const copyBtn = (kind, id, from) => otherClasses(from).length ? `<button class="btn alt" data-copy="${kind}:${id}:${esc(from)}" title="Скопировать в другой свой класс">Копировать</button>` : '';
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-copy]');
+  if (b && cur && cur.r == 'teacher') {
+    const [kind, id, from] = b.dataset.copy.split(':');
+    const host = b.closest('[data-hwcard], .list-row');
+    const old = host.nextElementSibling && host.nextElementSibling.matches('.copybox') ? host.nextElementSibling : host.querySelector(':scope > .copybox');
+    if (old) { old.remove(); return }
+    const box = document.createElement('div');
+    box.className = 'copybox';
+    box.dataset.copyTarget = `${kind}:${id}`;
+    box.innerHTML = `<label>Скопировать в класс <select class="fld">${otherClasses(from).map(c => `<option>${esc(c)}</option>`).join('')}</select></label><button class="btn" data-copy-go>Скопировать</button><span class="meta" data-copy-msg role="status"></span>
+<p class="meta" style="margin:6px 0 0">${kind == 'hw' ? 'Ученики того класса получат задание (и уведомление, если включили его). Решения учеников не копируются.' : 'Скопируются задания урока. Ответы учеников не копируются.'}</p>`;
+    if (host.matches('[data-hwcard]')) host.appendChild(box); else host.after(box);
+    return;
+  }
+  const go = e.target.closest('[data-copy-go]');
+  if (go && cur && cur.r == 'teacher') {
+    const box = go.closest('.copybox'), [kind, id] = box.dataset.copyTarget.split(':'), cls = box.querySelector('select').value;
+    const msg = box.querySelector('[data-copy-msg]');
+    go.disabled = true;
+    const r = await api(kind == 'hw' ? `/api/homework/${id}/copy` : `/api/lessons/${id}/copy`, 'POST', { cls });
+    go.disabled = false;
+    msg.textContent = r.ok ? `✓ Скопировано в ${cls}` : r.error;
+  }
+});
+
+// ---------- Родитель: только просмотр успеваемости ребёнка ----------
+const HW_STATUS = { done: ['Сделано ✓', 'var(--ok)', '#fff'], done_late: ['Сделано с опозданием', '#d69e2e', '#fff'],
+  missed: ['Не сдано в срок', 'var(--bad)', '#fff'], progress: ['В процессе', 'var(--sky)', ''], todo: ['Не начато', 'var(--rose)', ''],
+  read: ['Без заданий', 'var(--line)', ''] };
+const parentAddForm = () => `<div class="card" style="margin-top:14px"><h3>➕ Добавить ребёнка</h3><p>Попросите ребёнка открыть на платформе «Профиль» → «Код для родителя» и продиктовать код.</p>
+<div class="row" style="justify-content:flex-start;gap:8px;flex-wrap:wrap"><input class="fld" id="pcodein" style="margin:0;max-width:200px" placeholder="Например, ABCD-2345" aria-label="Код от ребёнка" autocomplete="off"><button class="btn" id="pcodeadd">Добавить</button></div><p id="pcodemsg" style="min-height:1.2em;margin:6px 0 0"></p></div>`;
+async function renderParentHome() {
+  if (!cur || cur.r != 'parent') return;
+  hgrid.className = '';
+  const c = await api('/api/parent/children');
+  const kids = c.ok ? c.children : [];
+  if (!kids.length) { hgrid.innerHTML = emptyState('👨‍👩‍👧', 'Ребёнок ещё не добавлен', 'Добавьте ребёнка по коду из его профиля.', '', '') + parentAddForm(); return }
+  if (!kids.some(k => k.id == parentChild)) parentChild = kids[0].id;
+  const r = await api('/api/parent/child/' + parentChild);
+  if (!r.ok) { hgrid.innerHTML = `<div class="card"><p>${esc(r.error)}</p></div>`; return }
+  const pick = kids.length > 1 ? `<div class="sw" role="group" aria-label="Ребёнок" style="margin-bottom:12px">${kids.map(k => `<button class="btn ${k.id == parentChild ? '' : 'alt'}" data-pchild="${k.id}" aria-pressed="${k.id == parentChild}">${esc(k.name)}, ${esc(k.cls)}</button>`).join('')}</div>` : '';
+  const ch = r.child;
+  const hw = r.homework.length ? r.homework.map(h => { const [label, bg, fg] = HW_STATUS[h.status];
+    return `<div class="list-row"><span class="ni" aria-hidden="true">📚</span><div class="grow"><b>${esc(h.title)}</b>${h.personal ? ' <span class="tag" style="background:var(--sky)">личное</span>' : ''}<div class="meta">${h.due ? 'Срок: ' + fmtD(h.due) : 'Без срока'}${h.extended ? ' (продлён)' : ''}${h.total ? ` · сделано ${h.done} из ${h.total}` : ''}${h.pending ? ` · на проверке у учителя: ${h.pending}` : ''}</div></div><span class="tag" style="background:${bg};${fg ? 'color:' + fg : ''}">${label}</span></div>` }).join('')
+    : '<p>Домашних заданий пока нет.</p>';
+  const ls = r.lessons.length ? r.lessons.map(l => `<div class="list-row"><span class="ni" aria-hidden="true">📖</span><div class="grow"><b>${esc(l.title)}</b><div class="meta">${l.day ? fmtD(l.day) : ''}</div></div><span class="tag">${!l.answered ? 'не отвечал' : l.graded ? `верно ${l.score} из ${l.graded}` : 'ответил'}</span></div>`).join('')
+    : '<p>Уроков пока не было.</p>';
+  const hist = r.history.length ? r.history.map(e => `<div class="list-row"><div class="grow">${esc(e.reason)}<div class="meta">${fmtTime(e.at)}</div></div><b style="color:${e.delta > 0 ? 'var(--ok)' : 'var(--bad)'}">${e.delta > 0 ? '+' : '−'}${Math.abs(e.delta)}</b></div>`).join('') : '<p>Начислений пока нет.</p>';
+  hgrid.innerHTML = `${pick}<div class="dash-stack">
+<div class="tiles">
+<div class="card tile"><h3>👤 ${esc(ch.surname)} ${esc(ch.name)}</h3><p>Класс ${esc(ch.cls)}</p></div>
+<div class="card tile"><h3>⭐ Баллы</h3><div class="big">${r.pts}</div><p>за задания</p></div>
+<div class="card tile"><h3>🏆 Рейтинг</h3><div class="big">${r.place || '—'}</div><p>место из ${r.class_size} в классе</p></div>
+<div class="card tile"><h3>📈 За 30 дней</h3><div class="big">${r.month_pct ?? '—'}${r.month_pct == null ? '' : '%'}</div><p>выполнено из заданий со сроком в эти дни</p></div>
+</div>
+<div class="card"><h3>📚 Домашние задания</h3>${hw}</div>
+<div class="card"><h3>📖 Уроки</h3>${ls}</div>
+<div class="card"><h3>⭐ История баллов</h3>${hist}</div>
+<div class="card"><h3>👩‍🏫 Учителя класса</h3><p>${r.teachers.length ? r.teachers.map(esc).join('<br>') : 'Учителя ещё не закреплены за классом.'}</p></div>
+</div>`;
+}
+async function renderParentProfile() {
+  if (!cur || cur.r != 'parent') return;
+  let box = document.getElementById('pkids');
+  if (!box) { box = document.createElement('div'); box.id = 'pkids'; pcard.after(box) }
+  const c = await api('/api/parent/children');
+  const kids = c.ok ? c.children : [];
+  box.innerHTML = `<div class="card" style="margin-top:14px"><h3>👨‍👩‍👧 Мои дети</h3>${kids.length ? kids.map(k => `<p>${esc(k.surname)} ${esc(k.name)}, ${esc(k.cls)}</p>`).join('') : '<p>Пока никого.</p>'}<p class="meta">Ребёнок может отвязать вас в своём профиле — тогда его успеваемость перестанет быть видна.</p></div>${parentAddForm()}`;
+}
+document.addEventListener('click', async e => {
+  if (!cur || cur.r != 'parent') return;
+  const k = e.target.closest('[data-pchild]');
+  if (k) { parentChild = +k.dataset.pchild; return renderParentHome() }
+  if (e.target.closest('#pcodeadd')) {
+    const msg = document.getElementById('pcodemsg');
+    const r = await api('/api/parent/link', 'POST', { code: document.getElementById('pcodein').value });
+    if (!r.ok) { msg.style.color = 'var(--bad)'; msg.textContent = r.error; return }
+    msg.style.color = 'var(--ok)'; msg.textContent = 'Готово ✓';
+    if (document.getElementById('profile').classList.contains('on')) renderParentProfile(); else renderParentHome();
+  }
+});
+
+// Ученик: код для родителя и список привязанных родителей (в «Профиле»)
+async function renderParentCodeCard() {
+  let box = document.getElementById('pparents');
+  if (!box) { box = document.createElement('div'); box.id = 'pparents'; box.className = 'card'; box.style.marginTop = '14px'; pcard.after(box) }
+  const r = await api('/api/parents');
+  const list = r.ok ? r.parents : [];
+  box.innerHTML = `<h3>👨‍👩‍👧 Для родителей</h3><p>Родитель сможет только смотреть твои баллы, домашние задания и результаты уроков. Переписку с учителями и тексты ответов он не увидит.</p>
+<button class="btn" id="pcodeget">Код для родителя</button><div id="pcodebox" role="status"></div>
+${list.length ? `<p style="margin-top:12px"><b>Видят твою успеваемость:</b></p>${list.map(p => `<div class="row" style="justify-content:flex-start;gap:10px"><span>${esc(p.name)}</span><button class="btn alt" data-punlink="${p.id}" style="padding:4px 12px">Отвязать</button></div>`).join('')}` : ''}`;
+}
+document.addEventListener('click', async e => {
+  if (!cur || cur.r != 'student') return;
+  if (e.target.closest('#pcodeget')) {
+    const r = await api('/api/parent-code', 'POST', {});
+    const box = document.getElementById('pcodebox');
+    box.innerHTML = r.ok ? `<p style="margin-top:10px">Код: <b class="pcode">${esc(r.code)}</b></p><p class="meta">Действует до ${fmtD(r.expires)}, один раз. Родитель выбирает «Родитель» → «Регистрация» и вводит его. Новый код отменяет старый.</p>` : `<p style="color:var(--bad)">${esc(r.error)}</p>`;
+  }
+  const u = e.target.closest('[data-punlink]');
+  if (u) {
+    if (!confirm('Отвязать родителя? Он перестанет видеть твою успеваемость.')) return;
+    await api('/api/parents/' + u.dataset.punlink, 'DELETE', {});
+    renderParentCodeCard();
+  }
+});
+
+// ---------- Журнал успеваемости (учитель) ----------
+const gbSection = document.getElementById('gradebook');
+let gbCls = '', gbPreset = 'month', gbFrom = '', gbTo = '';
+const isoDay = d => d.toLocaleDateString('sv-SE');
+function gbRange() {
+  if (gbPreset == 'custom' && gbFrom && gbTo) return [gbFrom, gbTo];
+  const to = new Date(), from = new Date();
+  from.setDate(to.getDate() - ({ week: 7, month: 30, quarter: 90 }[gbPreset] || 30));
+  return [isoDay(from), isoDay(to)];
+}
+const gbClass = p => p == null ? 'g-none' : p >= 80 ? 'g-good' : p >= 50 ? 'g-mid' : 'g-bad';
+function gbCell(c, col) {
+  if (!c) return '<td class="g-none" title="Не для этого ученика">—</td>';
+  const marks = [], tips = [`${c.done} из ${c.total}`];
+  if (col.kind == 'hw') {
+    if (c.missed) { marks.push('<span class="g-mark" aria-hidden="true">✖</span>'); tips.push('не сдано в срок') }
+    if (c.late) { marks.push('<span class="g-mark" aria-hidden="true">⏰</span>'); tips.push('с опозданием') }
+    if (c.pending) { marks.push('<span class="g-mark" aria-hidden="true">📝</span>'); tips.push('на проверке: ' + c.pending) }
+  } else if (c.absent) { marks.push('<span class="g-mark" aria-hidden="true">∅</span>'); tips.push('не отвечал') }
+  const tip = tips.join(', ');
+  return `<td class="${gbClass(c.pct)}" title="${esc(tip)}"><b>${c.pct}%</b>${marks.join('')}<span class="sr-only"> (${esc(tip)})</span></td>`;
+}
+async function renderGradebook() {
+  if (!cur || cur.r != 'teacher') return;
+  if (!myClasses.length) { const c = await api('/api/classes'); myClasses = c.ok ? c.classes : [] }
+  if (!myClasses.includes(gbCls)) gbCls = curCls && myClasses.includes(curCls) ? curCls : (myClasses[0] || '');
+  if (!gbCls) { gbSection.innerHTML = '<h1>Журнал</h1>' + emptyState('👥', 'Сначала добавьте свои классы', 'Классы добавляются в разделе «Ученики».', 'Добавить класс', 'students'); return }
+  const [from, to] = gbRange();
+  const q = `cls=${encodeURIComponent(gbCls)}&from=${from}&to=${to}`;
+  const r = await api('/api/gradebook?' + q);
+  const presets = [['week', 'Неделя'], ['month', 'Месяц'], ['quarter', 'Четверть'], ['custom', 'Свой период']];
+  let body;
+  if (!r.ok) body = `<div class="card"><p style="color:var(--bad)">${esc(r.error)}</p></div>`;
+  else if (!r.rows.length) body = emptyState('👥', 'В классе пока нет учеников', 'Журнал заполнится, когда ученики зарегистрируются.', '', '');
+  else if (!r.columns.length) body = emptyState('📒', 'За этот период заданий нет', 'Выберите период побольше или выдайте домашнее задание.', '', '');
+  else body = `<p style="color:var(--mute)">Средний результат класса: <b style="color:var(--ink)">${r.class_pct ?? '—'}${r.class_pct == null ? '' : '%'}</b> · заданий и уроков: ${r.columns.length}</p>
+<div class="gb-wrap" tabindex="0" aria-label="Таблица журнала, прокручивается вбок"><table class="gb">
+<thead><tr><th scope="col" class="gb-name">Ученик</th>${r.columns.map(c => `<th scope="col"><span class="gb-kind">${c.kind == 'hw' ? '📚 ДЗ' : '📖 Урок'}${c.personal ? ' · личное' : ''}</span><span class="gb-title">${esc(c.title)}</span><span class="gb-date">${fmtD(c.day)}</span></th>`).join('')}<th scope="col">Итого</th></tr></thead>
+<tbody>${r.rows.map(row => `<tr><th scope="row" class="gb-name">${esc(row.student)}</th>${row.cells.map((c, i) => gbCell(c, r.columns[i])).join('')}<td class="${gbClass(row.total_pct)} gb-total"><b>${row.total_pct ?? '—'}${row.total_pct == null ? '' : '%'}</b></td></tr>`).join('')}</tbody>
+<tfoot><tr><th scope="row" class="gb-name">Среднее</th>${r.averages.map(a => `<td><b>${a ?? '—'}${a == null ? '' : '%'}</b></td>`).join('')}<td><b>${r.class_pct ?? '—'}${r.class_pct == null ? '' : '%'}</b></td></tr></tfoot>
+</table></div>
+<div class="gb-legend"><span><i class="g-good"></i>80–100%</span><span><i class="g-mid"></i>50–79%</span><span><i class="g-bad"></i>меньше 50%</span><span>✖ не сдано в срок</span><span>⏰ с опозданием</span><span>📝 ответ на проверке</span><span>∅ не отвечал на уроке</span><span>— не для этого ученика</span></div>
+<p class="meta">ДЗ — процент решённых заданий (развёрнутый ответ считается, когда вы его приняли). Урок — процент верных ответов. Итого — всё сделанное за период из всех заданий. Наведите на ячейку, чтобы увидеть подробности.</p>`;
+  gbSection.innerHTML = `<h1>Журнал</h1>
+<div class="card" style="margin-bottom:14px"><div class="gb-controls">
+<label>Класс <select class="fld" id="gbcls">${myClasses.map(c => `<option${c == gbCls ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
+<div class="sw" role="group" aria-label="Период">${presets.map(([k, n]) => `<button class="btn ${gbPreset == k ? '' : 'alt'}" data-gbp="${k}" aria-pressed="${gbPreset == k}">${n}</button>`).join('')}</div>
+${gbPreset == 'custom' ? `<div class="gb-dates"><label>С <input type="date" class="fld" id="gbfrom" value="${from}"></label><label>по <input type="date" class="fld" id="gbto" value="${to}"></label></div>` : `<span class="meta">${fmtD(from)} — ${fmtD(to)}</span>`}
+${r.ok && r.columns.length && r.rows.length ? `<a class="btn" href="/api/gradebook.xlsx?${q}" download>⬇ Скачать в Excel</a>` : ''}
+</div></div>${body}`;
+}
+gbSection.addEventListener('click', e => {
+  const p = e.target.closest('[data-gbp]');
+  if (!p) return;
+  if (p.dataset.gbp == 'custom' && gbPreset != 'custom') [gbFrom, gbTo] = gbRange();
+  gbPreset = p.dataset.gbp;
+  renderGradebook();
+});
+gbSection.addEventListener('change', e => {
+  if (e.target.id == 'gbcls') { gbCls = e.target.value; renderGradebook() }
+  if (e.target.id == 'gbfrom' || e.target.id == 'gbto') {
+    gbFrom = document.getElementById('gbfrom').value; gbTo = document.getElementById('gbto').value;
+    if (gbFrom && gbTo) renderGradebook();
+  }
 });
 
 // ---------- Подарочки ----------
@@ -1068,7 +1612,7 @@ let customT = [];
 const bankItems = () => T.map(t => ({ tag: t.tag, q: t.q, a: t.a, s: t.s, type: 'number' })).concat(customT);
 function renderBank() {
   const on = new Set([...hwbank.querySelectorAll('input:checked')].map(i => +i.dataset.b));
-  hwbank.innerHTML = bankItems().map((t, i) => `<label style="display:flex;gap:10px;align-items:flex-start;margin:8px 0;color:var(--ink)"><input type="checkbox" data-b="${i}" ${on.has(i) || i >= T.length && i == T.length + customT.length - 1 && hwbank.dataset.new ? 'checked' : ''}><span><span class="tag" style="margin-right:6px">${esc(t.tag)}</span>${esc(t.q)}</span></label>`).join('');
+  hwbank.innerHTML = bankItems().map((t, i) => `<label style="display:flex;gap:10px;align-items:flex-start;margin:8px 0;color:var(--ink)"><input type="checkbox" data-b="${i}" ${on.has(i) || i >= T.length && i == T.length + customT.length - 1 && hwbank.dataset.new ? 'checked' : ''}><span><span class="tag" style="margin-right:6px">${esc(t.tag)}</span>${t.img ? '🖼 ' : ''}${mathText(t.q)}</span></label>`).join('');
   hwbank.dataset.new = '';
 }
 hwctext.onchange = () => { hwca.hidden = hwctext.checked }; // развёрнутому ответу число не нужно
@@ -1076,17 +1620,79 @@ hwcadd.onclick = () => {
   const q = hwcq.value.trim(), a = hwca.value.trim(), text = hwctext.checked;
   if (!q || (!a && !text)) { hwerr.textContent = 'Для своего задания нужны текст и ответ (или отметка «развёрнутый ответ»).'; return }
   hwerr.textContent = '';
-  customT.push({ tag: text ? 'Развёрнутый ответ' : 'Своё', q, a: text ? '' : a, s: '', type: text ? 'text' : 'number' });
+  customT.push({ tag: text ? 'Развёрнутый ответ' : 'Своё', q, a: text ? '' : a, s: '', type: text ? 'text' : 'number', img: hwcImg });
+  hwcImg = ''; drawHwcImg();
   hwcq.value = hwca.value = ''; hwctext.checked = false; hwca.hidden = false; hwbank.dataset.new = '1'; renderBank();
 };
 renderBank();
+
+// ---------- Картинки: к заданию (учитель) и фото решения (ученик) ----------
+// Перед отправкой большие фото с телефона уменьшаются прямо в браузере — так быстрее и экономнее.
+async function shrinkImage(file) {
+  if (!/^image\//.test(file.type)) return file;
+  try {
+    const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+    if (k == 1 && file.size < 2.5e6) return file;
+    const c = document.createElement('canvas');
+    c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    const png = file.type == 'image/png';
+    return await new Promise(res => c.toBlob(b => res(b || file), png ? 'image/png' : 'image/jpeg', 0.85));
+  } catch (e) { return file }
+}
+async function uploadImage(file) {
+  const form = new FormData();
+  form.append('image', await shrinkImage(file), file.name || 'image.jpg');
+  try {
+    const r = await fetch('/api/images', { method: 'POST', body: form, headers: { 'X-Vektor': '1' } });
+    return await r.json();
+  } catch (e) { return { ok: false, error: 'Не удалось загрузить картинку. Проверьте интернет.' } }
+}
+const imgUrl = n => '/api/images/' + encodeURIComponent(n);
+const taskImg = n => n ? `<a href="${imgUrl(n)}" target="_blank" rel="noopener" class="task-img-link" title="Открыть крупно"><img class="task-img" src="${imgUrl(n)}" alt="Рисунок к заданию" loading="lazy"></a>` : '';
+const photoThumbs = (list, rmKey) => (list || []).map((n, k) => `<span class="thumb"><a href="${imgUrl(n)}" target="_blank" rel="noopener" title="Открыть крупно"><img src="${imgUrl(n)}" alt="Фото решения ${k + 1}" loading="lazy"></a>${rmKey ? `<button type="button" class="thumb-rm" data-photo-rm="${rmKey}:${k}" aria-label="Убрать фото ${k + 1}">✕</button>` : ''}</span>`).join('');
+
+// Картинка к своему заданию в ДЗ
+let hwcImg = '';
+function drawHwcImg() { hwcimgview.innerHTML = hwcImg ? `<span class="thumb"><img src="${imgUrl(hwcImg)}" alt="Картинка к заданию"><button type="button" class="thumb-rm" id="hwcimgrm" aria-label="Убрать картинку">✕</button></span>` : '' }
+attachMath(hwcq); attachMath(hwx);
+hwcimg.onchange = async () => {
+  const f = hwcimg.files[0]; hwcimg.value = '';
+  if (!f) return;
+  hwcimgview.textContent = 'Загружаю…';
+  const r = await uploadImage(f);
+  if (!r.ok) { hwcimgview.textContent = ''; hwerr.textContent = r.error; return }
+  hwcImg = r.name; drawHwcImg();
+};
+hwcimgview.addEventListener('click', e => { if (e.target.id == 'hwcimgrm') { hwcImg = ''; drawHwcImg() } });
+
+// Фото решения у развёрнутого ответа: ключ «дз:задание» → имена загруженных фото
+const ansPhotos = {};
+
+hwlist.addEventListener('change', async e => {
+  const inp = e.target.closest('[data-photo-in]');
+  if (!inp) return;
+  const key = inp.dataset.photoIn, f = inp.files[0];
+  inp.value = '';
+  if (!f) return;
+  const [hid, ti] = key.split(':'), msg = document.getElementById(`r_${hid}_${ti}`);
+  const list = ansPhotos[key] = ansPhotos[key] || [];
+  if (list.length >= 3) { msg.textContent = 'Можно прикрепить не больше трёх фото.'; return }
+  msg.textContent = 'Загружаю фото…';
+  const r = await uploadImage(f);
+  if (!r.ok) { msg.textContent = r.error; return }
+  msg.textContent = '';
+  list.push(r.name);
+  hwlist.querySelector(`[data-photos="${key}"]`).innerHTML = photoThumbs(list, key);
+});
 
 // Блок «На проверке» у учителя — над списком заданий
 const hwreview = document.createElement('div'); hwreview.id = 'hwreview';
 hwlist.before(hwreview);
 
 function hwTaskHTML(h, k, i, t) {
-  const num = `${i + 1}. ${esc(k.q)}`;
+  const num = `${i + 1}. ${mathText(k.q)}`;
   const fav = t ? '' : (() => { const key = 'hw:' + h.id + ':' + i, on = favSet.has(key); return ` <button class="fav" data-fav="${key}" aria-pressed="${on}" aria-label="${on ? 'Убрать из избранного' : 'В избранное'}" title="Избранное">${on ? '★' : '☆'}</button>` })();
   let body;
   if (t) {
@@ -1094,21 +1700,28 @@ function hwTaskHTML(h, k, i, t) {
       ? '<div style="color:var(--mute);font-size:14px;margin-top:4px">Развёрнутый ответ — проверяете вы</div>'
       : `<div style="color:var(--mute);font-size:14px;margin-top:4px">Ответ: ${esc(k.a)}</div>`;
   } else if (k.type == 'text') {
-    if (k.status == 'accepted' || k.solved) body = `<p style="margin:6px 0 0"><span class="tag" style="background:var(--ok);color:#fff">Принято учителем</span></p>${k.answer ? `<div class="meta" style="white-space:pre-wrap;margin-top:4px">${esc(k.answer)}</div>` : ''}`;
-    else if (k.status == 'pending') body = `<p style="margin:6px 0 0"><span class="tag" style="background:var(--sky)">На проверке у учителя</span></p><div class="meta" style="white-space:pre-wrap;margin-top:4px">${esc(k.answer)}</div>`;
-    else body = `${k.status == 'returned' ? `<p style="margin:6px 0 0"><span class="tag" style="background:var(--rose)">Учитель вернул на доработку</span></p><p style="color:var(--ink);margin:4px 0">💬 ${esc(k.comment || '')}</p>` : ''}<textarea class="fld" rows="4" id="a_${h.id}_${i}" placeholder="Ваш развёрнутый ответ" aria-label="Ответ на задание ${i + 1}">${esc(k.answer || '')}</textarea><button class="btn" data-submit="${h.id}:${i}">Отправить на проверку</button><p id="r_${h.id}_${i}" style="margin:6px 0 0"></p>`;
+    const mine = k.photos && k.photos.length ? `<div class="thumbs">${photoThumbs(k.photos)}</div>` : '';
+    if (k.status == 'accepted' || k.solved) body = `<p style="margin:6px 0 0"><span class="tag" style="background:var(--ok);color:#fff">Принято учителем</span></p>${k.answer ? `<div class="meta" style="white-space:pre-wrap;margin-top:4px">${esc(k.answer)}</div>` : ''}${mine}`;
+    else if (k.status == 'pending') body = `<p style="margin:6px 0 0"><span class="tag" style="background:var(--sky)">На проверке у учителя</span></p>${k.answer ? `<div class="meta" style="white-space:pre-wrap;margin-top:4px">${esc(k.answer)}</div>` : ''}${mine}`;
+    else {
+      const key = h.id + ':' + i;
+      if (!(key in ansPhotos)) ansPhotos[key] = (k.photos || []).slice();
+      body = `${k.status == 'returned' ? `<p style="margin:6px 0 0"><span class="tag" style="background:var(--rose)">Учитель вернул на доработку</span></p><p style="color:var(--ink);margin:4px 0">💬 ${esc(k.comment || '')}</p>` : ''}<textarea class="fld" rows="4" id="a_${h.id}_${i}" placeholder="Ваш развёрнутый ответ (или прикрепите фото решения из тетради)" aria-label="Ответ на задание ${i + 1}">${esc(k.answer || '')}</textarea>
+<div class="thumbs" data-photos="${key}">${photoThumbs(ansPhotos[key], key)}</div>
+<div class="row" style="justify-content:flex-start;gap:8px;flex-wrap:wrap"><label class="btn alt">📷 Фото решения<input type="file" accept="image/*" data-photo-in="${key}" hidden></label><button class="btn" data-submit="${h.id}:${i}">Отправить на проверку</button></div><p class="meta" style="margin:4px 0 0">До трёх фото. Фото видите только вы и учитель.</p><p id="r_${h.id}_${i}" style="margin:6px 0 0"></p>`;
+    }
   } else {
     body = k.solved ? '<p style="margin:6px 0 0"><span class="tag" style="background:var(--ok);color:#fff">Решено</span></p>'
       : `<div class="row" style="margin-top:8px"><input type="text" class="fld" style="margin:0" id="a_${h.id}_${i}" placeholder="Ваш ответ" aria-label="Ответ на задание ${i + 1}"><button class="btn" data-chk="${h.id}:${i}">Проверить</button></div><p id="r_${h.id}_${i}" style="margin:6px 0 0"></p>`;
   }
-  return `<div style="border-top:1px solid var(--line);padding:10px 0"><div style="color:var(--ink)" id="t_${h.id}_${i}">${num}${fav}</div>${body}</div>`;
+  return `<div style="border-top:1px solid var(--line);padding:10px 0"><div style="color:var(--ink)" id="t_${h.id}_${i}">${num}${fav}</div>${taskImg(k.img)}${body}</div>`;
 }
 
 function hwCardHTML(h, t) {
-  const head = `<div class="row"><h3 style="margin:0">${esc(h.title)}</h3>${t ? `<div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end"><button class="btn alt" data-edit="${h.id}">Изменить</button><button class="btn alt" data-del="${h.id}" aria-label="Удалить задание">Удалить</button></div>` : ''}</div>`;
+  const head = `<div class="row"><h3 style="margin:0">${esc(h.title)}</h3>${t ? `<div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end"><button class="btn alt" data-edit="${h.id}">Изменить</button>${copyBtn('hw', h.id, curCls)}<button class="btn alt" data-del="${h.id}" aria-label="Удалить задание">Удалить</button></div>` : ''}</div>`;
   const who = t && h.for_student ? `<p><span class="tag" style="background:var(--sky)">👤 Только для: ${esc(h.for_student.name)}</span></p>` : (!t && h.personal ? '<p><span class="tag" style="background:var(--sky)">👤 Задание лично для вас</span></p>' : '');
   const link = h.link ? `<p><a class="btn alt" href="${esc(h.link)}" target="_blank" rel="noopener noreferrer">📎 Материал к заданию</a></p>` : '';
-  return `<div class="card" style="margin-bottom:12px" data-hwcard="${h.id}">${head}${who}${h.text ? `<p style="white-space:pre-wrap;color:var(--ink)">${esc(h.text)}</p>` : ''}${link}${h.tasks.map((k, i) => hwTaskHTML(h, k, i, t)).join('')}<span class="tag">${h.due ? 'Сдать до ' + fmtD(h.due) : 'Без срока'}</span>${h.extended ? ` <span class="tag" style="background:var(--sky)">${h.extended == 'gift' ? 'срок продлён за баллы' : 'срок продлил учитель'}</span>` : ''}<div data-editbox></div></div>`;
+  return `<div class="card" style="margin-bottom:12px" data-hwcard="${h.id}">${head}${who}${h.text ? `<p style="white-space:pre-wrap;color:var(--ink)">${mathText(h.text)}</p>` : ''}${link}${h.tasks.map((k, i) => hwTaskHTML(h, k, i, t)).join('')}<span class="tag">${h.due ? 'Сдать до ' + fmtD(h.due) : 'Без срока'}</span>${h.extended ? ` <span class="tag" style="background:var(--sky)">${h.extended == 'gift' ? 'срок продлён за баллы' : 'срок продлил учитель'}</span>` : ''}<div data-editbox></div></div>`;
 }
 
 let hwCache = [];
@@ -1116,6 +1729,7 @@ async function renderHW() {
   if (!cur) return;
   const t = cur.r == 'teacher';
   if (t && !curCls) { hwreview.innerHTML = ''; hwlist.innerHTML = emptyState('👥', 'Сначала добавьте свои классы', 'Классы добавляются в разделе «Ученики». После этого здесь появятся данные ваших классов.', 'Добавить класс', 'students'); hwprog.innerHTML = ''; return }
+  if (t && !myClasses.length) { const c = await api('/api/classes'); myClasses = c.ok ? c.classes : [] }  // для «Копировать»
   const r = await api('/api/homework' + (t ? '?cls=' + encodeURIComponent(curCls) : ''));
   if (!r.ok) { hwlist.innerHTML = `<div class="card"><p>${esc(r.error)}</p></div>`; return }
   const l = hwCache = r.homework;
@@ -1139,7 +1753,7 @@ async function renderReviewQueue() {
   const r = await api('/api/submissions?cls=' + encodeURIComponent(curCls));
   const items = r.ok ? r.items : [];
   hwreview.innerHTML = items.length
-    ? `<div class="card" style="margin-bottom:14px;border-color:var(--sage)"><h3>📝 На проверке: ${items.length}</h3>${items.map(x => `<div class="list-row" data-sub="${x.student_id}:${x.hw_id}:${x.idx}"><span class="ni" aria-hidden="true">🧑‍🎓</span><div class="grow"><b>${esc(x.student)}</b> · «${esc(x.title)}», задание ${x.idx + 1}<div class="meta">${esc(x.q)}</div><div style="white-space:pre-wrap;color:var(--ink);background:var(--bg);border-radius:10px;padding:8px 10px;margin:6px 0">${esc(x.answer)}</div><div class="meta">Отправлено ${fmtTime(x.submitted_at)}</div><div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"><button class="btn" data-accept>Принять</button><button class="btn alt" data-return>Вернуть на доработку</button></div></div></div>`).join('')}</div>`
+    ? `<div class="card" style="margin-bottom:14px;border-color:var(--sage)"><h3>📝 На проверке: ${items.length}</h3>${items.map(x => `<div class="list-row" data-sub="${x.student_id}:${x.hw_id}:${x.idx}"><span class="ni" aria-hidden="true">🧑‍🎓</span><div class="grow"><b>${esc(x.student)}</b> · «${esc(x.title)}», задание ${x.idx + 1}<div class="meta">${mathText(x.q)}</div>${x.answer ? `<div style="white-space:pre-wrap;color:var(--ink);background:var(--bg);border-radius:10px;padding:8px 10px;margin:6px 0">${esc(x.answer)}</div>` : ''}${x.photos && x.photos.length ? `<div class="thumbs">${photoThumbs(x.photos)}</div>` : ''}<div class="meta">Отправлено ${fmtTime(x.submitted_at)}</div><div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"><button class="btn" data-accept>Принять</button><button class="btn alt" data-return>Вернуть на доработку</button></div></div></div>`).join('')}</div>`
     : '';
 }
 hwreview.addEventListener('click', async e => {
@@ -1191,7 +1805,7 @@ hwprog.addEventListener('click', async e => {
 
 hwadd.onclick = async () => {
   const items = bankItems();
-  const tasks = [...hwbank.querySelectorAll('input:checked')].map(i => { const k = items[+i.dataset.b]; return { q: k.q, a: k.a, s: k.s, type: k.type } });
+  const tasks = [...hwbank.querySelectorAll('input:checked')].map(i => { const k = items[+i.dataset.b]; return { q: k.q, a: k.a, s: k.s, type: k.type, img: k.img || '' } });
   hwadd.disabled = true;
   const r = await api('/api/homework', 'POST', { cls: hwsel.value, title: hwt.value.trim(), text: hwx.value.trim(), due: hwd.value, student_id: hwwho.value ? +hwwho.value : null, tasks });
   hwadd.disabled = false;
@@ -1226,10 +1840,18 @@ hwlist.addEventListener('click', async e => {
     const [id, i] = sb.dataset.submit.split(':');
     const answer = document.getElementById(`a_${id}_${i}`).value;
     sb.disabled = true;
-    const r = await api('/api/homework/submit', 'POST', { hw_id: +id, idx: +i, answer });
+    const r = await api('/api/homework/submit', 'POST', { hw_id: +id, idx: +i, answer, photos: ansPhotos[id + ':' + i] || [] });
     sb.disabled = false;
     if (!r.ok) { document.getElementById(`r_${id}_${i}`).textContent = r.error; return }
+    delete ansPhotos[id + ':' + i];
     return renderHW();
+  }
+  const prm = e.target.closest('[data-photo-rm]');
+  if (prm) {
+    const [hid, ti, k] = prm.dataset.photoRm.split(':'), key = hid + ':' + ti;
+    ansPhotos[key].splice(+k, 1);
+    hwlist.querySelector(`[data-photos="${key}"]`).innerHTML = photoThumbs(ansPhotos[key], key);
+    return;
   }
   const d = e.target.closest('[data-del]');
   if (d) {
@@ -1295,7 +1917,7 @@ nav.addEventListener('click', e => { if (e.target.closest('[data-act=navclose]')
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && document.body.classList.contains('nav-open')) setNav(false) });
 
 // ---------- Иконки разделов ----------
-const ICONS = { home: '🏠', lesson: '📖', rating: '🏆', review: '🔁', theory: '📘', practice: '🎯', courses: '🎓',
+const ICONS = { gradebook: '📒', home: '🏠', lesson: '📖', rating: '🏆', review: '🔁', theory: '📘', practice: '🎯', courses: '🎓',
   homework: '📚', chat: '💬', motivation: '🔥', gifts: '🎁', favs: '⭐', settings: '⚙️', profile: '👤', students: '👥' };
 
 // ---------- Нижняя панель на телефоне: 5 главных разделов ----------
@@ -1305,7 +1927,8 @@ tabbar.setAttribute('role', 'navigation');
 tabbar.setAttribute('aria-label', 'Главные разделы');
 document.body.appendChild(tabbar);
 function buildTabbar(role) {
-  const tabs = role == 'teacher'
+  const tabs = role == 'parent' ? [['home', 'Ребёнок'], ['settings', 'Настройки'], ['profile', 'Профиль']]
+    : role == 'teacher'
     ? [['home', 'Главная'], ['students', 'Ученики'], ['homework', 'ДЗ'], ['chat', 'Чат'], ['profile', 'Профиль']]
     : [['home', 'Главная'], ['homework', 'ДЗ'], ['practice', 'Практика'], ['chat', 'Чат'], ['profile', 'Профиль']];
   tabbar.innerHTML = tabs.map(([id, label]) => `<button data-go="${id}"><span class="ni" aria-hidden="true">${ICONS[id]}</span>${label}${id == 'chat' ? '<span class="badge" hidden></span>' : ''}</button>`).join('');
@@ -1351,7 +1974,9 @@ async function renderStudentDash(u) {
     : '<p>Здесь появятся начисления баллов и ответы учителей.</p>';
   const pct = Math.min(100, Math.round(m.week_done / m.week_goal * 100));
   hgrid.className = '';
+  const rem = r.reminders || [];
   hgrid.innerHTML = `<div class="dash-stack">
+${rem.length ? `<div class="card remind" role="status"><h3>⏰ Не забудьте</h3>${rem.map(x => `<div class="list-row go" data-go="homework" role="button" tabindex="0"><div class="grow"><b>${esc(x.title)}</b><div class="meta">Срок — ${x.when} до 23:59 · ${x.left == 1 ? 'осталось 1 задание' : 'осталось заданий: ' + x.left}</div></div></div>`).join('')}</div>` : ''}
 <div class="card"><h3>📅 Ближайшие дедлайны</h3>${deadlines}</div>
 <div class="tiles">
 <div class="card tile go" data-go="gifts"><h3>⭐ Баллы</h3><div class="big">${r.pts}</div><p>Потратить в «Подарочках»</p></div>
@@ -1381,6 +2006,7 @@ async function renderTeacherDash() {
 <div class="card go" data-go="chat"><h3>💬 Чат с учениками</h3><p>${r.unread ? 'Непрочитанных сообщений: ' + r.unread : 'Новых сообщений нет'}</p>${r.unread ? unreadTag(r.unread) : ''}</div>
 <div class="card go" data-go="review"><h3>🔁 Ошибки класса</h3><p>Что разобрать на уроке</p></div>
 <div class="card go" data-go="lesson"><h3>📖 Уроки</h3><p>Создать урок и посмотреть, кто прошёл</p></div>
+<div class="card go" data-go="gradebook"><h3>📒 Журнал</h3><p>Успеваемость класса за период, выгрузка в Excel</p></div>
 </div>`;
 }
 // Строки-ссылки открываются и с клавиатуры (Enter / пробел)

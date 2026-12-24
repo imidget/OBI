@@ -163,3 +163,34 @@ def delete(teacher_row, topic_id):
     _own(teacher_row, topic_id)
     with connect() as conn:
         conn.execute("DELETE FROM topics WHERE id = ?", (topic_id,))
+
+
+def copy(teacher_row, from_cls, to_cls, ids=None):
+    """Копирует темы (с конспектом и видео) из одного своего класса в другой.
+    ids — какие темы; пусто — все. Темы с таким же названием в классе-получателе пропускаются.
+    Возвращает (скопировано, пропущено)."""
+    for c in (from_cls, to_cls):
+        if not accounts.teaches(teacher_row["id"], c or ""):
+            raise AccountError("Этот класс не закреплён за вами.")
+    from_cls, to_cls = accounts.normalize_class(from_cls), accounts.normalize_class(to_cls)
+    if from_cls == to_cls:
+        raise AccountError("Выберите другой класс.")
+    with connect() as conn:
+        rows = conn.execute("SELECT * FROM topics WHERE cls = ? ORDER BY position, id", (from_cls,)).fetchall()
+        if ids:
+            wanted = {int(i) for i in ids}
+            rows = [r for r in rows if r["id"] in wanted]
+        existing = {r["title"].strip().lower() for r in conn.execute("SELECT title FROM topics WHERE cls = ?", (to_cls,))}
+        count, last = conn.execute("SELECT COUNT(*), COALESCE(MAX(position), 0) FROM topics WHERE cls = ?", (to_cls,)).fetchone()
+        copied = skipped = 0
+        for r in rows:
+            if r["title"].strip().lower() in existing:
+                skipped += 1
+                continue
+            if count + copied >= MAX_TOPICS:
+                raise AccountError(f"В классе не больше {MAX_TOPICS} тем.")
+            last += 1
+            conn.execute("INSERT INTO topics (cls, title, position, summary, video, created_by, created) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                         (to_cls, r["title"], last, r["summary"], r["video"], teacher_row["id"], datetime.now().isoformat(timespec="seconds")))
+            copied += 1
+    return copied, skipped

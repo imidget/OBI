@@ -305,4 +305,9 @@ if __name__ == "__main__":
     # Только для разработки на своём компьютере. На сервере запускаем через waitress (см. DEPLOY.md).
     if PRODUCTION:
         sys.exit("Для настоящего запуска используйте: python serve.py")
+    if os.environ.get("WERKZEUG_RUN_MAIN") == "true":  # при debug сервер запускается дважды — поток нужен один
+        import backup
+        import reminders
+        reminders.start_background()
+        backup.start_background()
     app.run(port=8000, debug=True)
