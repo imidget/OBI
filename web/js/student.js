@@ -61,7 +61,6 @@ function showMustChange(user) {
 
 function logoutView() {
   cur = null;
-  rosterReset(); slist.innerHTML = '';   // пароли из загруженного списка не остаются на странице
   bellClose(); bellBadge(0); bellList.innerHTML = '';
   mySettings = null; applyTheme('light'); setbox.innerHTML = ''; parentChild = null; ['pkids', 'pparents'].forEach(id => { const el = document.getElementById(id); if (el) el.remove() });
   setNav(false);
@@ -98,7 +97,7 @@ function avatarHTML(u, size) {
   const box = `width:${size}px;height:${size}px;border-radius:50%;flex:none`;
   return u.photo
     ? `<img src="/api/photo/${u.id}?v=${photoVer}" alt="" style="${box};object-fit:cover">`
-    : `<div style="${box};background:var(--sky);display:grid;place-items:center;font:600 ${Math.round(size * .38)}px Lora,serif;color:var(--ink)">${esc((u.name || '?')[0].toUpperCase())}</div>`;
+    : `<div style="${box};background:var(--sky);display:grid;place-items:center;font:600 ${Math.round(size * .38)}px var(--serif);color:var(--ink)">${esc((u.name || '?')[0].toUpperCase())}</div>`;
 }
 
 // ---------- Профиль ученика: смайлик, фото, история баллов ----------
@@ -217,8 +216,8 @@ async function renderMotivation() {
   if (!r.ok) return;
   const pct = Math.min(100, Math.round(r.week_done / r.week_goal * 100));
   motivationSection.innerHTML = `<h1>Мотивация</h1><div class="grid">
-<div class="card"><h3>Серия занятий</h3><p style="font:600 32px Lora,serif;color:var(--ink);margin:6px 0">${r.streak}</p><p>${r.streak ? plural(r.streak, 'день', 'дня', 'дней') + ' подряд — ' + (r.today_done ? 'сегодня уже засчитано' : 'реши задание сегодня, чтобы не прервать серию') : 'Реши хотя бы одно задание, чтобы начать серию'}</p></div>
+<div class="card"><h3>Серия занятий</h3><p style="font:600 32px var(--serif);color:var(--ink);margin:6px 0">${r.streak}</p><p>${r.streak ? plural(r.streak, 'день', 'дня', 'дней') + ' подряд — ' + (r.today_done ? 'сегодня уже засчитано' : 'реши задание сегодня, чтобы не прервать серию') : 'Реши хотя бы одно задание, чтобы начать серию'}</p></div>
 <div class="card"><h3>Цель недели</h3><p>Верно решить ${r.week_goal} заданий (ДЗ и практика). Сделано: ${Math.min(r.week_done, r.week_goal)} из ${r.week_goal}.</p><div class="bar"><i style="width:${pct}%"></i></div>${r.week_done >= r.week_goal ? '<span class="tag" style="background:var(--ok);color:#fff">Цель выполнена!</span>' : ''}</div>
-<div class="card"><h3>Всего решено заданий ДЗ</h3><p style="font:600 32px Lora,serif;color:var(--ink);margin:6px 0">${r.total_hw}</p></div>
+<div class="card"><h3>Всего решено заданий ДЗ</h3><p style="font:600 32px var(--serif);color:var(--ink);margin:6px 0">${r.total_hw}</p></div>
 <div class="card"><h3>Мысль дня</h3><p>${esc(r.thought)}</p></div></div>`;
 }
