@@ -6,9 +6,11 @@
 
 import io
 import os
+import secrets
 from functools import wraps
 
-from flask import Blueprint, Response, jsonify, request, send_file, session
+from flask import Blueprint, Response, after_this_request, current_app, jsonify, request, send_file, session
+from itsdangerous import BadSignature, URLSafeTimedSerializer
 
 import accounts
 import activity
@@ -19,11 +21,16 @@ import gifts
 import teacher_chat
 import ratelimit
 from accounts import AccountError, PARENT, STUDENT, TEACHER
+from db import connect
 
 bp = Blueprint("platform", __name__)
 
-LOGIN_FAILS_PER_IP = 20       # неудачных входов с одного адреса за 15 минут (в школе один адрес на класс)
-LOGIN_FAILS_PER_ACCOUNT = 8   # неудачных входов в один аккаунт за 15 минут
+# Неудачных попыток входа за 15 минут. Чужие ошибки не должны закрывать вход хозяину аккаунта, поэтому:
+LOGIN_FAILS_PER_ACCOUNT = 8     # в один аккаунт с одного адреса (или с одного знакомого устройства)
+LOGIN_FAILS_PER_IP = 100        # во все аккаунты с одного адреса (у школы он общий)
+LOGIN_FAILS_EVERYWHERE = 40     # в один аккаунт со всех адресов вместе: подбор с разных компьютеров
+# Устройство, где человек уже входил, на чужие ошибки не смотрит: у него свой счётчик.
+DEVICE_COOKIE, DEVICE_DAYS, DEVICE_USERS = "vektor_device", 180, 60
 LOGIN_WINDOW = 15 * 60
 WRONG_CLASS_CODES = 60         # неверных кодов класса с одного адреса в час
 
@@ -52,6 +59,50 @@ def start_session(user):
     session.clear()  # новая сессия после входа
     session["uid"] = user["id"]
     session["pw_ver"] = user["pw_ver"]
+    remember_device(user["id"])
+
+
+# ---------- Знакомые устройства ----------
+# После удачного входа браузер получает подписанную cookie: номер устройства и чьи аккаунты здесь открывали.
+# Войти она не помогает (пароль нужен всегда) — только не даёт чужим ошибкам закрыть вход.
+
+def _device_signer():
+    return URLSafeTimedSerializer(current_app.secret_key, salt="vektor-device")
+
+
+def device():
+    """(номер устройства, [кто здесь входил]); незнакомое или подделанное — (None, [])."""
+    try:
+        data = _device_signer().loads(request.cookies.get(DEVICE_COOKIE, ""), max_age=DEVICE_DAYS * 24 * 3600)
+        return str(data["d"]), [int(u) for u in data["u"]]
+    except (BadSignature, KeyError, TypeError, ValueError):
+        return None, []
+
+
+def remember_device(user_id):
+    number, users = device()
+    users = ([u for u in users if u != user_id] + [user_id])[-DEVICE_USERS:]   # в классе за одним компьютером сидят многие
+    value = _device_signer().dumps({"d": number or secrets.token_hex(8), "u": users})
+
+    @after_this_request
+    def set_cookie(response):
+        response.set_cookie(DEVICE_COOKIE, value, max_age=DEVICE_DAYS * 24 * 3600, httponly=True, samesite="Lax",
+                            secure=current_app.config["SESSION_COOKIE_SECURE"])
+        return response
+
+
+def login_limits(role, key):
+    """Счётчики неудачных входов для этой попытки: [(ключ, сколько можно)]."""
+    with connect() as conn:
+        user = conn.execute("SELECT id, pw_ver FROM users WHERE role = ? AND key = ?", (role, key)).fetchone()
+    # pw_ver растёт при смене и сбросе пароля: учитель сбросил пароль — счётчики начинаются заново
+    account = f"{role}:{key}:{user['pw_ver'] if user else 0}"
+    number, users = device()
+    if user and number and user["id"] in users:
+        return [(f"pl-login-dev:{number}:{account}", LOGIN_FAILS_PER_ACCOUNT)]
+    return [(f"pl-login-acc-ip:{ip()}:{account}", LOGIN_FAILS_PER_ACCOUNT),
+            (f"pl-login-ip:{ip()}", LOGIN_FAILS_PER_IP),
+            (f"pl-login-acc:{account}", LOGIN_FAILS_EVERYWHERE)]
 
 
 def not_my_class():
@@ -151,17 +202,16 @@ def login():
         key = accounts.login_key(role, data)
     except AccountError as e:
         return error(str(e))
-    ip_key, acc_key = f"pl-login-ip:{ip()}", f"pl-login-acc:{role}:{key}"
-    if (ratelimit.count(ip_key, LOGIN_WINDOW) >= LOGIN_FAILS_PER_IP
-            or ratelimit.count(acc_key, LOGIN_WINDOW) >= LOGIN_FAILS_PER_ACCOUNT):
-        return error("Слишком много неудачных попыток. Попробуйте через 15 минут "
-                     "или попросите учителя помочь со входом.", 429)
+    limits = login_limits(role, key)
+    if any(ratelimit.count(k, LOGIN_WINDOW) >= limit for k, limit in limits):
+        helper = "учителя сбросить пароль" if role == STUDENT else "администратора платформы сбросить пароль"
+        return error(f"Слишком много неудачных попыток. Попробуйте через 15 минут или попросите {helper}.", 429)
     user = accounts.login(role, data)
     if user is None:
-        ratelimit.record(ip_key)
-        ratelimit.record(acc_key)
+        for k, _ in limits:
+            ratelimit.record(k)
         return error("Неверные данные или аккаунт не создан.", 401)
-    ratelimit.reset(acc_key)
+    ratelimit.reset(limits[0][0])   # свои опечатки забываем, общие счётчики по адресу и аккаунту остаются
     start_session(user)
     return jsonify({"ok": True, "user": accounts.public_user(user)})
 

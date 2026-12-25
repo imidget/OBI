@@ -20,6 +20,7 @@ TESTS = [
     ("Уведомления в Telegram", "test_notify.py"),
     ("Сервер и панель поддержки", "test_server.py"),
     ("Аккаунты, ДЗ, баллы, чат, подарочки", "test_accounts.py"),
+    ("Вход и чужие ошибки с паролем", "test_login.py"),
     ("Код класса и список из Excel", "test_roster.py"),
     ("Подтверждение классов и свои задания", "test_approval.py"),
     ("Админка", "test_admin.py"),
