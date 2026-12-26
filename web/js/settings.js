@@ -1,7 +1,11 @@
 // settings.js — Настройки, профиль учителя, копирование в другой класс.
 // Файлы подключаются в index.html по порядку (см. web/js/README.md); общие переменные и функции видны во всех файлах.
 // ---------- Настройки: тема и уведомления (хранятся на сервере) ----------
-function applyTheme(t) { document.documentElement.dataset.theme = t; dk.checked = t == 'dark' }
+function applyTheme(t) {
+  document.documentElement.dataset.theme = t; dk.checked = t == 'dark';
+  // цвет строки состояния телефона — под выбранную тему, а не под тему системы
+  document.querySelectorAll('meta[name="theme-color"]').forEach(m => m.content = t == 'dark' ? '#1f2623' : '#f3f5f1');
+}
 async function loadSettings() {
   const r = await api('/api/settings');
   if (!r.ok || !cur) return;

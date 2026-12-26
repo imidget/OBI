@@ -4,7 +4,6 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Вектор успеха — учебная платформа</title>
-<link rel="preload" href="fonts/vektor-serif-600.woff" as="font" type="font/woff" crossorigin>
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="widget.css">
 </head>
@@ -16,7 +15,7 @@
 <div id="afields"></div>
 <p id="aerr" role="alert"></p>
 <button class="btn" id="asub" style="width:100%;margin-top:6px">Войти</button>
-<p style="font-size:13px;color:var(--mute);margin:14px 0 0">Учителя регистрируются по коду приглашения. Забыли пароль? Ученику его сбросит учитель, учителю — администратор платформы.</p>
+<p style="font-size:13px;color:var(--mute);margin:14px 0 0">Ученики регистрируются по коду класса, учителя — по коду приглашения. Забыли пароль? Ученику его сбросит учитель, учителю — администратор платформы.</p>
 </div></div>
 <nav id="nav"></nav>
 <main>
@@ -90,7 +89,7 @@
 <div class="sw" id="chips"></div>
 <div class="card"><div class="row"><h3 id="ptitle"></h3><span class="tag" id="pcount"></span></div>
 <p id="ptext" style="color:var(--ink);font-size:17px"></p>
-<div class="row" style="margin-top:12px"><input type="text" id="pin" inputmode="decimal" placeholder="Ваш ответ" aria-label="Ваш ответ"><button class="btn" id="pchk">Проверить</button></div>
+<div class="row" style="margin-top:12px"><input type="text" id="pin" placeholder="Ваш ответ" aria-label="Ваш ответ"><button class="btn" id="pchk">Проверить</button></div>
 <p id="pres" style="margin-top:12px"></p>
 <div class="row"><button class="btn alt" id="pprev">Назад</button><button class="btn alt" id="pnext">Следующее</button></div></div>
 </section>
@@ -171,6 +170,7 @@
 <script src="js/gradebook.js"></script>
 <script src="js/gifts.js"></script>
 <script src="js/classes.js"></script>
+<script src="js/roster.js"></script>
 <script src="js/homework.js"></script>
 <script src="js/layout.js"></script>
 <script src="js/start.js"></script>
