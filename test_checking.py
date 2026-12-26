@@ -10,6 +10,7 @@ os.environ["OPERATOR_PASSWORD"] = "test-password-123"
 os.environ["PHOTO_DIR"] = tempfile.mkdtemp()
 
 import server  # noqa: E402
+from testkit import hand_in, save  # noqa: E402
 from accounts import MOSCOW  # noqa: E402
 from db import connect  # noqa: E402
 
@@ -57,10 +58,9 @@ with connect() as conn:
     conn.execute("UPDATE homework SET subject = 'Геометрия' WHERE title = 'Углы'")
 hw = {h["title"]: h["id"] for h in teacher.get("/api/homework?cls=9А").get_json()["homework"]}
 
-ilya.post("/api/homework/check", json={"hw_id": hw["Дроби"], "idx": 0, "answer": "2"})
-ilya.post("/api/homework/submit", json={"hw_id": hw["Дроби"], "idx": 1, "answer": "Потому что 1+1=2"})
-anya.post("/api/homework/check", json={"hw_id": hw["Дроби"], "idx": 0, "answer": "2"})
-anya.post("/api/homework/check", json={"hw_id": hw["Старое"], "idx": 0, "answer": "4"})  # после срока
+hand_in(ilya, hw["Дроби"], "2", "Потому что 1+1=2")
+save(anya, hw["Дроби"], 0, "2")
+hand_in(anya, hw["Старое"], "4")  # после срока
 
 # ---------- Доступ ----------
 check("ученик в «Проверку» не попадает", ilya.get("/api/check/overview").status_code == 403)
@@ -88,14 +88,14 @@ d = teacher.get(f"/api/check/hw/{hw['Дроби']}").get_json()
 st = {s["student"]: s for s in d["students"]}
 check("список класса по алфавиту", [s["student"] for s in d["students"]] == ["Агапова Аня", "Борисов Борис", "Петров Илья"])
 check("Илья: ответ на проверке", st["Петров Илья"]["status"] == "pending" and st["Петров Илья"]["done"] == 1, st["Петров Илья"])
-check("Аня: в процессе 1 из 2", st["Агапова Аня"]["status"] == "progress" and st["Агапова Аня"]["done"] == 1)
+check("Аня: в процессе, ответила на 1 из 2", st["Агапова Аня"]["status"] == "progress" and st["Агапова Аня"]["answered"] == 1 and st["Агапова Аня"]["done"] == 0)
 check("Борис: не начинал", st["Борисов Борис"]["status"] == "todo")
 s2 = {s["student"]: s for s in teacher.get(f"/api/check/hw/{hw['Старое']}").get_json()["students"]}
 check("Аня сдала после срока, Илья не сдал", s2["Агапова Аня"]["status"] == "done_late" and s2["Петров Илья"]["status"] == "missed", s2)
 
 # ---------- Шаг 4: работа ученика и проверка ----------
 w = teacher.get(f"/api/check/hw/{hw['Дроби']}/student/{ilya_id}").get_json()
-check("видно задания с верными ответами", w["tasks"][0]["a"] == "2" and w["tasks"][0]["solved"] and w["tasks"][0]["pts"] == 10)
+check("видно задания с верными ответами", w["tasks"][0]["a"] == "2" and w["tasks"][0]["solved"] and w["tasks"][0]["pts"] == 3)
 check("видно развёрнутый ответ", w["tasks"][1]["submission"]["answer"] == "Потому что 1+1=2" and w["tasks"][1]["submission"]["status"] == "pending")
 check("переход к соседним ученикам", w["prev"] == teacher.get(f"/api/check/hw/{hw['Дроби']}").get_json()["students"][1]["id"] and w["next"] is None)
 check("работу по чужому личному ДЗ не открыть", teacher.get(f"/api/check/hw/{hw['Лично Илье']}/student/{anya_id}").status_code == 404)
@@ -105,7 +105,7 @@ w = teacher.get(f"/api/check/hw/{hw['Дроби']}/student/{ilya_id}").get_json(
 check("статус «возвращено» и комментарий видны", w["tasks"][1]["submission"]["status"] == "returned" and w["tasks"][1]["submission"]["comment"] == "Добавь пример")
 ilya.post("/api/homework/submit", json={"hw_id": hw["Дроби"], "idx": 1, "answer": "Например, 1/2+1/2=1"})
 r = teacher.post("/api/submissions/review", json={"student_id": ilya_id, "hw_id": hw["Дроби"], "idx": 1, "accept": True, "comment": "Молодец!"}).get_json()
-check("принял с комментарием — баллы начислены", r["ok"] and r.get("awarded", 10) == 10, r)
+check("принял с комментарием — баллы начислены", r["ok"] and r.get("awarded") == 3, r)
 w = teacher.get(f"/api/check/hw/{hw['Дроби']}/student/{ilya_id}").get_json()
 check("теперь всё сделано", w["state"]["status"] == "done" and w["tasks"][1]["submission"]["comment"] == "Молодец!", w["state"])
 t = [x for x in ilya.get("/api/homework").get_json()["homework"] if x["title"] == "Дроби"][0]["tasks"][1]

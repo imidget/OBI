@@ -54,7 +54,7 @@ def _student_events(student, first, nxt):
                 continue
             st = checking._student_state(conn, hw, student["id"], json.loads(hw["tasks"]), today)
             events.append({"kind": "hw", "id": hw["id"], "day": due, "title": hw["title"], "subject": hw["subject"] or "",
-                           "solved": st["done"], "total": st["total"], "pending": st["pending"], "status": st["status"],
+                           "solved": st["done"], "answered": st["answered"], "finished": st["finished"], "total": st["total"], "pending": st["pending"], "status": st["status"],
                            "extended": st["extended"], "personal": hw["student_id"] is not None, "grade": st["grade"]})
         for ls in conn.execute("SELECT id, title, subject, day, created FROM lessons WHERE cls = ?", (student["cls"],)):
             day = ls["day"] or ls["created"][:10]

@@ -10,6 +10,7 @@ os.environ["OPERATOR_PASSWORD"] = "test-password-123"
 os.environ["PHOTO_DIR"] = tempfile.mkdtemp()
 
 import server  # noqa: E402
+from testkit import hand_in, save  # noqa: E402
 import notify  # noqa: E402
 import reminders  # noqa: E402
 from accounts import MOSCOW  # noqa: E402
@@ -102,9 +103,8 @@ check("кто выключил «новое ДЗ» — не получает", [
 
 # ---------- Напоминание о сроке ----------
 hw = [h for h in student.get("/api/homework").get_json()["homework"] if h["title"] == "Проценты"][0]
-student.post("/api/homework/check", json={"hw_id": hw["id"], "idx": 0, "answer": "4"})
-student2.post("/api/homework/check", json={"hw_id": hw["id"], "idx": 0, "answer": "4"})
-student2.post("/api/homework/check", json={"hw_id": hw["id"], "idx": 1, "answer": "6"})
+save(student, hw["id"], 0, "4")
+hand_in(student2, hw["id"], "4", "6")
 day = datetime.now(MOSCOW).replace(hour=10)
 sent.clear()
 check("утром напоминаний ещё нет", reminders.due_reminders(day) == 0 and not sent)
@@ -126,7 +126,7 @@ sent.clear()
 teacher.post("/api/homework", json={"cls": "10А", "title": "Сочинение", "tasks": [{"q": "Опишите", "type": "text"}]})
 sent.clear()
 hw2 = [h for h in student.get("/api/homework").get_json()["homework"] if h["title"] == "Сочинение"][0]
-student.post("/api/homework/submit", json={"hw_id": hw2["id"], "idx": 0, "answer": "Мой ответ"})
+hand_in(student, hw2["id"], "Мой ответ")
 check("учителю — что пришёл ответ на проверку", [c for c, _ in sent] == ["333"] and "Сочинение" in sent[0][1] and "Мой ответ" not in sent[0][1], sent)
 sent.clear()
 teacher.post("/api/settings", json={"tg_messages": False})

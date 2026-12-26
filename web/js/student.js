@@ -61,6 +61,7 @@ function showMustChange(user) {
 
 function logoutView() {
   cur = null;
+  rosterReset(); slist.innerHTML = '';   // пароли из загруженного списка не остаются на странице
   bellClose(); bellBadge(0); bellList.innerHTML = '';
   mySettings = null; applyTheme('light'); setbox.innerHTML = ''; parentChild = null; ['pkids', 'pparents'].forEach(id => { const el = document.getElementById(id); if (el) el.remove() });
   setNav(false);
@@ -84,7 +85,7 @@ async function studentView() {
   const list = rt.ok ? rt.rating : [], place = list.findIndex(x => x.id == u.id) + 1, pts = u.pts || 0;
   const dash = renderStudentDash(u); // главная-сводка (загружается параллельно с остальным)
   const solved = hw.ok ? hw.homework.reduce((n, h) => n + h.tasks.filter(t => t.solved).length, 0) : 0;
-  pcard.innerHTML = `<div class="row" style="justify-content:flex-start">${avatarHTML(u, 64)}<div><h3 style="margin:0">${esc(u.surname + ' ' + u.name)} ${esc(u.emoji || '')}</h3><span style="color:var(--mute)">Класс ${esc(u.cls)}</span></div></div><p>Верно решено заданий ДЗ: <b>${solved}</b><br>Баллы: <b>${pts}</b><br>Место в классе: <b>${place}</b></p><div id="pextras"></div>`;
+  pcard.innerHTML = `<div class="row" style="justify-content:flex-start">${avatarHTML(u, 64)}<div><h3 style="margin:0">${esc(u.surname + ' ' + u.name)} ${esc(u.emoji || '')}</h3><span style="color:var(--mute)">Класс ${esc(u.cls)}</span></div></div><p>Верно решено заданий ДЗ: <b>${solved}</b><br>Баллы (рейтинг): <b>${pts}</b><br>Бонусы (для «Подарочков»): <b>${u.bonus || 0}</b><br>Место в классе: <b>${place}</b></p><div id="pextras"></div>`;
   rtitle.textContent = 'Рейтинг класса ' + u.cls;
   rlist.innerHTML = rankHTML(list, u.id);
   if (document.getElementById('profile').classList.contains('on')) renderProfileExtras();
@@ -115,9 +116,9 @@ async function renderProfileExtras() {
     html += `<p style="margin-top:14px"><b>Фото профиля</b> (JPEG или PNG, до 3 МБ; его видят одноклассники и учителя):</p><input type="file" id="photoin" accept="image/jpeg,image/png"><p id="photomsg" style="margin:6px 0 0"></p>`;
   }
   const list = h.ok ? h.history : [];
-  html += `<h3 style="margin:18px 0 6px">История баллов</h3>` + (list.length
-    ? `<table>${list.map(x => `<tr><td style="white-space:nowrap;color:var(--mute);font-size:14px">${fmtTime(x.created)}</td><td>${esc(x.reason)}</td><td style="text-align:right;white-space:nowrap;font-weight:700;color:${x.delta > 0 ? 'var(--ok)' : 'var(--bad)'}">${x.delta > 0 ? '+' : '−'}${Math.abs(x.delta)}</td></tr>`).join('')}</table>`
-    : '<p>Пока пусто: баллы появятся, когда вы решите задания ДЗ.</p>');
+  html += `<h3 style="margin:18px 0 6px">История баллов и бонусов</h3>` + (list.length
+    ? `<table>${list.map(x => `<tr><td>${esc(x.reason)}<div class="meta">${fmtTime(x.created)}</div></td><td style="text-align:right">${sumHTML(x)}</td></tr>`).join('')}</table>`
+    : '<p>Пока пусто: баллы и бонусы появятся, когда вы решите задания урока или ДЗ.</p>');
   box.innerHTML = html;
 }
 pcard.addEventListener('click', async e => {
@@ -180,9 +181,11 @@ document.addEventListener('click', e => {
 const favsSection = document.getElementById('favs');
 async function renderFavs() {
   const items = await loadFavs();
-  favsSection.innerHTML = `<h1>Избранное</h1><p style="color:var(--mute)">Отмечайте задания звёздочкой ☆ в «Практике» и «Домашнем задании» — они соберутся здесь.</p>` + (items.length
-    ? `<div class="card">${items.map((f, i) => `<div class="rank"${i == items.length - 1 ? ' style="border:0"' : ''}><span style="flex:1"><span class="tag" style="margin-right:6px">${esc(f.title)}</span>${mathText(f.q)}</span><button class="btn alt" data-open="${f.kind}:${f.hw_id}:${f.idx}">Открыть</button><button class="fav" data-fav="${f.kind}:${f.hw_id}:${f.idx}" aria-label="Убрать из избранного">★</button></div>`).join('')}</div>`
+  const inHW = f => `<div class="card"><div class="row"><h3 style="margin:0">${esc(f.title)}</h3><button class="fav" data-fav="hw:${f.hw_id}:${f.idx}" aria-label="Убрать из избранного" title="Избранное">★</button></div><p style="color:var(--ink);white-space:pre-wrap;margin:8px 0">${mathText(f.q)}</p>${taskImg(f.img)}<button class="btn alt" data-open="hw:${f.hw_id}:${f.idx}">Открыть в домашнем задании</button></div>`;
+  favsSection.innerHTML = `<h1>Избранное</h1><p style="color:var(--mute)">Отмечайте задания звёздочкой ☆ в «Практике» и «Домашнем задании» — они соберутся здесь, и их можно решать сколько угодно раз. После трёх ошибок появится подсказка, после пяти — решение.</p>` + (items.length
+    ? `<div class="grid">${items.map(f => 'mistakes' in f ? tryCardHTML(f) : inHW(f)).join('')}</div>`
     : emptyState('⭐', 'В избранном пока пусто', 'Нажмите ☆ рядом с заданием в «Практике» или «Домашнем задании» — оно появится здесь.', 'Перейти в «Практику»', 'practice'));
+  fillTryHelp(favsSection, items.filter(f => 'mistakes' in f));
 }
 
 // ---------- Работа над ошибками ----------
@@ -203,9 +206,10 @@ async function renderReview() {
   }
   const r = await api('/api/review');
   const items = r.ok ? r.items : [];
-  reviewSection.innerHTML = `<h1>Работа над ошибками</h1><p style="color:var(--mute)">Задания, где был неверный ответ. Когда решите верно, задание пропадёт из списка.</p>` + (items.length
-    ? `<div class="grid">${items.map(m => `<div class="card"><h3>${esc(m.title)}${m.kind == 'hw' ? `, задание ${m.idx + 1}` : ''}</h3><p style="color:var(--ink)">${mathText(m.q)}</p><p>Ваш последний ответ: «${esc(m.last_answer)}»${m.tries > 1 ? ` · попыток: ${m.tries}` : ''}</p><br><button class="btn alt" data-open="${m.kind}:${m.hw_id || 0}:${m.idx}">Решить ещё раз</button></div>`).join('')}</div>`
+  reviewSection.innerHTML = `<h1>Работа над ошибками</h1><p style="color:var(--mute)">Задачи, где была хотя бы одна ошибка. Решать можно сколько угодно: после трёх ошибок появится подсказка, после пяти — решение. Когда решите верно, задача уйдёт из списка.</p>` + (items.length
+    ? `<div class="grid">${items.map(tryCardHTML).join('')}</div>`
     : emptyState('✅', 'Исправлять нечего', 'Все задания, где были ошибки, уже решены верно. Так держать!', 'Потренироваться в «Практике»', 'practice'));
+  fillTryHelp(reviewSection, items);
 }
 reviewSection.addEventListener('change', e => { if (e.target.id == 'reviewsel') { reviewCls = e.target.value; renderReview() } });
 

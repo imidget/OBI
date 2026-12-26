@@ -43,6 +43,7 @@ logging.getLogger("werkzeug").setLevel(logging.ERROR)  # не печатать �
 import accounts  # noqa: E402
 import bell  # noqa: E402
 import journal  # noqa: E402
+import handin  # noqa: E402
 import lessons  # noqa: E402
 import notify  # noqa: E402
 import parents  # noqa: E402
@@ -76,14 +77,18 @@ ilya = accounts.register("student", {"surname": "Петров", "name": "Иль�
 oleg = accounts.register("student", {"surname": "Сидоров", "name": "Олег", "cls": "9А", "pw": PW_S})
 today = datetime.now(MOSCOW).date()
 day = lambda n: (today + timedelta(days=n)).isoformat()  # noqa: E731
+accounts.add_homework(t["id"], {"cls": "9А", "subject": "Алгебра", "title": "Степени дома",
+                                "tasks": [{"q": "2 в кубе", "a": "8", "h": "Умножьте 2 на себя три раза", "s": "2·2·2 = 8"}, {"q": "3 в квадрате", "a": "9"}]})
 accounts.add_homework(t["id"], {"cls": "9А", "subject": "Алгебра", "title": "Дроби", "due": day(3), "text": "Решите $\\frac{1}{2}+\\frac{1}{2}$",
                                 "tasks": [{"q": "1+1", "a": "2"}, {"q": "2+2", "a": "4"}, {"q": "Объясните решение", "type": "text"}]})
 accounts.add_homework(t["id"], {"cls": "9А", "subject": "Геометрия", "title": "Углы", "due": day(5), "tasks": [{"q": "Сумма углов треугольника", "a": "180"}]})
 hw_ids = {h["title"]: h["id"] for h in accounts.list_homework("9А", with_answers=True)}
 DUE_DROBI = day(3)
 ilya_row = accounts.get_user(ilya["id"])
-accounts.submit_text(ilya_row, hw_ids["Дроби"], 2, "Сложили две половинки")
-accounts.submit_text(accounts.get_user(oleg["id"]), hw_ids["Дроби"], 2, "Половина и половина — целое")
+for row, text in ((ilya_row, "Сложили две половинки"), (accounts.get_user(oleg["id"]), "Половина и половина — целое")):
+    for i, a in enumerate(("2", "4", text)):
+        handin.save(row, hw_ids["Дроби"], i, a)
+    handin.finish(row, hw_ids["Дроби"])
 teacher_row = accounts.get_user(t["id"])
 lessons.create(teacher_row, {"cls": "9А", "subject": "Алгебра", "title": "Проценты", "day": today.isoformat(), "questions": [
     {"type": "choice", "q": "50% от 80?", "options": ["20", "40"], "correct": 1},
@@ -156,21 +161,70 @@ def visit_all(page, who, where, errors):
         check(f"{who}, {where}: раздел «{sec}» не уезжает вбок", no_sideways(page))
 
 
+def try_flow(page, where, card, wrong, right, already, shot, name):
+    """Задача в «Работе над ошибками»: already — сколько ошибок уже было."""
+    for n in range(already + 1, 6):
+        page.fill(f"{card} [data-try-in]", wrong); page.click(f"{card} [data-try-go]"); settle(page)
+        got = (page.locator(f"{card} [data-help=hint]").count(), page.locator(f"{card} [data-help=solution]").count())
+        check(f"ученик, {where}: «Работа над ошибками», ошибка {n}", got == (int(n >= 3), int(n >= 5)), got)
+    shot(name)
+    page.fill(f"{card} [data-try-in]", right); page.click(f"{card} [data-try-go]"); settle(page)
+    check(f"ученик, {where}: «Работа над ошибками» — верно", "Верно" in page.inner_text(card))
+
+
 def student_flows(page, where, errors):
     before = len(errors)
     # ДЗ: предмет → задание → задачи → ответ
     open_section(page, "homework")
     check(f"ученик, {where}: в ДЗ сначала предметы", page.locator("[data-hwsubj]").count() == 2)
     page.click("[data-hwsubj='Алгебра']"); settle(page)
-    check(f"ученик, {where}: после предмета — список заданий", page.locator("[data-hwopen]").count() == 1)
-    page.click("[data-hwopen]"); settle(page)
-    check(f"ученик, {where}: задание открывается с задачами", page.locator("[data-hwcard] [data-chk]").count() >= 1,
-          "задание не открылось")
-    if page.locator("[data-hwcard] [data-chk]").count():
-        page.locator("[data-hwcard] input.fld").first.fill("2")
-        page.locator("[data-hwcard] [data-chk]").first.click(); settle(page)
-        check(f"ученик, {where}: ответ на задачу принят", "Верно" in page.locator("[data-hwcard]").inner_text())
-    page.click("[data-hwback=subjects]"); settle(page)
+    check(f"ученик, {where}: после предмета — список заданий", page.locator("[data-hwopen]").count() == 2)
+    page.click("[data-hwopen]:has-text('Степени дома')"); settle(page)
+    shot = lambda name: page.screenshot(path=f"/tmp/tr_{where}_{name}.png", full_page=True) if os.getenv("SHOTS") else None  # noqa: E731
+    card = page.locator("[data-hwcard]")
+    check(f"ученик, {where}: задание открывается с задачами", card.locator("[data-ans]").count() == 2, "задание не открылось")
+    check(f"ученик, {where}: «Завершить» закрыта, пока нет всех ответов", card.locator("[data-finish]").is_disabled() and "Осталось ответить: 2" in card.inner_text())
+    card.locator("[data-ans]").nth(0).fill("6"); settle(page, 1000)
+    check(f"ученик, {where}: ответ сохранился сам, без «верно/неверно»", "Ответ сохранён" in card.inner_text() and "еверно" not in card.inner_text())
+    card.locator("[data-ans]").nth(1).fill("9"); settle(page, 1000)
+    check(f"ученик, {where}: все ответы есть — «Завершить» открылась", card.locator("[data-finish]").is_enabled())
+    shot("hw1")
+    page.click("[data-hwback=subjects]"); page.click("[data-hwsubj='Алгебра']"); page.click("[data-hwopen]:has-text('Степени дома')"); settle(page)
+    check(f"ученик, {where}: вернулся — ответы на месте", card.locator("[data-ans]").nth(0).input_value() == "6")
+    card.locator("[data-ans]").nth(1).fill("09")
+    page.once("dialog", lambda d: d.accept())
+    card.locator("[data-ans]").nth(1).fill("9")   # сразу «Завершить», не дожидаясь сохранения
+    card.locator("[data-finish]").click(); settle(page, 800)
+    check(f"ученик, {where}: результат после «Завершить»", "Результат: 3 балла из 6" in card.inner_text() and "Верно заданий: 1 из 2" in card.inner_text(), card.inner_text())
+    check(f"ученик, {where}: правильный ответ не показан", "Ваш ответ: 6" in card.inner_text() and "2·2·2" not in card.inner_text())
+    shot("hw2")
+    card.locator("[data-fav]").first.click(); settle(page)
+    # Работа над ошибками: решать прямо здесь, подсказка после 3 ошибок, решение после 5
+    card.locator("[data-go=review]").click(); settle(page)
+    try_flow(page, where, "#review [data-try^='hw:']", "7", "8", 1, shot, "review")
+    open_section(page, "review")
+    check(f"ученик, {where}: решил — задача ушла из «Работы над ошибками»", page.locator("#review [data-try^='hw:']").count() == 0)
+    open_section(page, "favs")
+    check(f"ученик, {where}: в избранном задача решается на месте", page.locator("#favs [data-try^='hw:'] [data-try-go]").count() == 1)
+    shot("favs")
+    # Практика
+    open_section(page, "practice")
+    for n in range(1, 6):
+        page.fill("#pin", str(n)); page.click("#pchk"); settle(page)
+        got = (page.locator("#phelp [data-help=hint]").count(), page.locator("#phelp [data-help=solution]").count())
+        check(f"ученик, {where}: практика, ошибка {n}", got == (int(n >= 3), int(n >= 5)) and f"Ошибок: {n}" in page.inner_text("#pres"), got)
+    check(f"ученик, {where}: подсказка свёрнута, пока не нажмёшь", not page.locator("#phelp [data-help=hint] div").is_visible())
+    page.click("#phelp [data-help=hint] summary"); page.click("#phelp [data-help=solution] summary"); settle(page)
+    check(f"ученик, {where}: по нажатию раскрывается", page.locator("#phelp [data-help=hint] div").is_visible() and "= 15" in page.inner_text("#phelp"))
+    shot("practice")
+    page.click("#pnext"); settle(page)
+    check(f"ученик, {where}: у другой задачи подсказки нет", page.locator("#phelp details").count() == 0 and page.inner_text("#pres") == "")
+    page.click("#pprev"); settle(page)
+    check(f"ученик, {where}: вернулся к задаче — подсказка и решение на месте", page.locator("#phelp details").count() == 2)
+    page.fill("#pin", "15"); page.click("#pchk"); settle(page)
+    check(f"ученик, {where}: практика решена", "Верно" in page.inner_text("#pres"))
+    open_section(page, "homework")
+    page.click("[data-hwsubj='Алгебра']"); page.click("[data-hwback=subjects]"); settle(page)
     check(f"ученик, {where}: «Все предметы» возвращает к предметам", page.locator("[data-hwsubj]").count() == 2)
     # С главной — сразу в задание
     open_section(page, "home")
@@ -183,9 +237,39 @@ def student_flows(page, where, errors):
     page.locator("[data-lsubj]").first.click(); settle(page)
     page.locator("#lesson [data-open-lesson]").first.click(); settle(page)
     check(f"ученик, {where}: урок открывается", page.locator("#lquiz").count() == 1)
-    if page.locator("[data-lopt]").count():
-        page.locator("[data-lopt]").nth(1).click(); settle(page)
-        check(f"ученик, {where}: ответ на урок принят", "Верно" in page.locator("#lquiz").inner_text())
+    quiz = page.locator("#lquiz")
+    page.locator("[data-lopt]").nth(0).click(); settle(page)
+    check(f"ученик, {where}: урок — ошибка, верный вариант не подсвечен", "Пока не то" in quiz.inner_text() and page.locator("[data-lopt].ok").count() == 0)
+    page.locator("[data-lopt]").nth(1).click(); settle(page)
+    check(f"ученик, {where}: урок — со второго раза верно", "Верно" in quiz.inner_text() and "+2 балла и 2 бонуса" in quiz.inner_text(), quiz.inner_text())
+    page.click("[data-lnext]"); settle(page)
+    for n in range(1, 6):
+        page.fill("[data-lans]", "7"); page.click("[data-lsend]"); settle(page)
+        got = (quiz.locator("[data-help=hint]").count(), "обратитесь к учителю" in quiz.inner_text())
+        check(f"ученик, {where}: урок, ошибка {n}", got == (int(n >= 3), n >= 5), got)
+    check(f"ученик, {where}: в уроке решения нет", quiz.locator("[data-help=solution]").count() == 0)
+    shot("lesson")
+    page.click("[data-lnext]"); settle(page)
+    page.evaluate("""() => { const t = document.createElement('textarea'); t.id = 'src'; t.value = 'Готовый ответ из интернета'; document.body.appendChild(t); t.focus(); t.select() }""")
+    page.keyboard.press("ControlOrMeta+c"); page.focus("[data-lans]"); page.keyboard.press("ControlOrMeta+v"); settle(page)
+    check(f"ученик, {where}: чужой текст в развёрнутый ответ не вставляется", page.input_value("[data-lans]") == "" and "Вставить текст нельзя" in quiz.inner_text(), page.input_value("[data-lans]"))
+    page.locator("[data-lans]").press_sequentially("В магазине "); page.keyboard.press("ControlOrMeta+a"); page.keyboard.press("ControlOrMeta+c")
+    page.keyboard.press("End"); page.keyboard.press("ControlOrMeta+v")
+    check(f"ученик, {where}: печатать и переставлять свой текст можно", page.input_value("[data-lans]") == "В магазине В магазине ", page.input_value("[data-lans]"))
+    page.evaluate("document.getElementById('src').remove()")
+    page.fill("[data-lans]", "В магазине"); page.click("[data-lsend]"); settle(page)
+    page.click("[data-lnext]"); settle(page)
+    check(f"ученик, {where}: итог урока 1 из 2, можно попробовать ещё", "Пока: 2 балла из 9 · верно 1 из 2" in quiz.inner_text() and "Ждут проверки учителя: 1" in quiz.inner_text() and quiz.locator("[data-lgo]").count() == 1, quiz.inner_text())
+    shot("lesson2")
+    quiz.locator("[data-lgo]").click(); settle(page)
+    page.fill("[data-lans]", "5"); page.click("[data-lsend]"); settle(page)
+    check(f"ученик, {where}: дорешал после 5 ошибок", "Верно" in quiz.inner_text() and "обратитесь" not in quiz.inner_text() and "+1 балл" in quiz.inner_text() and "бонус" not in quiz.inner_text(), quiz.inner_text())
+    open_section(page, "gifts"); shot("gifts")
+    check(f"ученик, {where}: в «Подарочках» — бонусы", "11 бонусов" in page.inner_text("#gifts"), page.inner_text("#gifts")[:200])
+    open_section(page, "home"); shot("home")
+    check(f"ученик, {where}: на главной — бонусы и баллы", "Бонусы" in page.inner_text("#home") and "+1 балл" in page.inner_text("#home"))
+    open_section(page, "profile"); shot("profile")
+    open_section(page, "lesson"); page.locator("[data-lsubj]").first.click(); settle(page); page.locator("#lesson [data-open-lesson]").first.click(); settle(page)
     check(f"ученик, {where}: «← Все уроки» возвращает к урокам предмета", page.locator("[data-lessons-back]").count() == 1)
     page.click("[data-lessons-back]"); settle(page)
     check(f"ученик, {where}: после «← Все уроки» — список уроков", page.locator("#lesson [data-open-lesson]").count() == 1)
@@ -207,6 +291,45 @@ def student_flows(page, where, errors):
     page.click("#pcodeget"); settle(page)
     check(f"ученик, {where}: код для родителя выдаётся", page.locator(".pcode").count() == 1)
     check(f"ученик, {where}: цепочки без ошибок", len(errors) == before, errors[before:])
+
+
+def points_flows(page, where, errors):
+    """Учитель назначает баллы за развёрнутый ответ при создании ДЗ и урока и ставит их при проверке."""
+    before = len(errors)
+    shot = lambda name: page.screenshot(path=f"/tmp/tr_{where}_{name}.png", full_page=True) if os.getenv("SHOTS") else None  # noqa: E731
+    open_section(page, "lesson")
+    page.locator("[data-lwho]").first.click(); settle(page)
+    row = page.locator("[data-lrev]").first
+    row.locator("[data-lrpts]").fill("7"); row.locator("[data-lrgo]").click(); settle(page)
+    check(f"учитель, {where}: урок — больше назначенного нельзя", "от 0 до 3" in row.inner_text(), row.inner_text())
+    row.locator("[data-lrpts]").fill("2"); row.locator("[data-lrgo]").click(); settle(page)
+    check(f"учитель, {where}: урок — баллы за развёрнутый ответ поставлены", "Сохранено" in row.inner_text(), row.inner_text())
+    shot("who")
+    page.locator("#lnew summary").first.click() if page.locator("#lnew[open]").count() == 0 else None
+    page.fill("#ltitle", "Баллы " + where); page.click("#laddq"); settle(page)
+    block = page.locator("#lqs [data-q]").last
+    block.locator("[data-qtext]").fill("Почему?"); block.locator("[data-qtype]").select_option("text")
+    check(f"учитель, {where}: у развёрнутого ответа есть поле «баллы», подсказки нет", block.locator("[data-qpts]").is_visible() and not block.locator("[data-qh]").is_visible())
+    block.locator("[data-qpts]").fill("12"); shot("newlesson")
+    page.click("#lsave"); settle(page)
+    got = page.evaluate("async t => { const l = (await api('/api/lessons?cls=9А')).lessons.find(x => x.title == t); if (!l) return null; const q = (await api('/api/lessons/' + l.id)).lesson.questions[0].pts; await api('/api/lessons/' + l.id, 'DELETE', {}); return q }", "Баллы " + where)
+    check(f"учитель, {where}: урок сохранён с 12 баллами", got == 12, got)
+    open_section(page, "homework")
+    page.locator("#hwform summary").first.click()
+    check(f"учитель, {where}: поле «баллы» скрыто, пока не отмечен развёрнутый ответ", not page.locator("#hwcpts").is_visible())
+    page.fill("#hwcq", "Сочинение"); page.check("#hwctext")
+    page.fill("#hwcpts", "15"); page.click("#hwcadd"); settle(page)
+    page.locator("#hwbank input").first.check()
+    check(f"учитель, {where}: максимум за ДЗ — 3 + 15 = 18", "18 баллов" in page.inner_text("#hwmax") and "Из банка: 1 · своих заданий: 1 · всего: 2" in page.inner_text("#hwmax"), page.inner_text("#hwmax"))
+    check(f"учитель, {where}: итог стоит прямо перед кнопкой", page.evaluate("hwmax.nextElementSibling === hwadd"))
+    page.fill("#hwt", "Баллы " + where); shot("newhw")
+    page.click("#hwadd"); settle(page, 600)
+    check(f"учитель, {where}: ДЗ создано — итог и свои задания очищены", "не выбраны" in page.inner_text("#hwmax") and "Сочинение" not in page.inner_text("#hwbank"), page.inner_text("#hwmax"))
+    got = page.evaluate("async t => { const h = (await api('/api/homework?cls=9А')).homework.find(x => x.title == t); if (!h) return null; await api('/api/homework/' + h.id, 'DELETE', {}); return h.tasks.map(k => k.pts || 3) }", "Баллы " + where)
+    with accounts.connect() as conn:  # пробное ДЗ удалено — уведомления о нём следующей проверке не нужны
+        conn.execute("DELETE FROM notifications WHERE text LIKE ?", (f"%Баллы {where}%",))
+    check(f"учитель, {where}: ДЗ сохранено с баллами", got == [3, 15], got or page.inner_text("#hwerr"))
+    check(f"учитель, {where}: баллы — без ошибок", len(errors) == before, errors[before:])
 
 
 def roster_flows(page, where, errors):
@@ -281,6 +404,10 @@ def teacher_flows(page, where, errors):
     check(f"учитель, {where}: видна работа ученика", page.locator(".chk-answer").count() == 1)
     if page.locator("[data-raccept]").count():
         page.fill("[data-rcomment]", "Хорошо")
+        page.fill("[data-rpts]", "9"); page.click("[data-raccept]"); settle(page)
+        check(f"учитель, {where}: больше назначенных баллов поставить нельзя", "от 0 до 3" in page.inner_text("#checking") and page.locator("[data-raccept]").count() == 1)
+        page.fill("[data-rpts]", "2")
+        page.screenshot(path=f"/tmp/tr_{where}_review_t.png", full_page=True) if os.getenv("SHOTS") else None
         page.click("[data-raccept]"); settle(page)
         check(f"учитель, {where}: ответ принят", page.locator("[data-raccept]").count() == 0)
     # оценка ученику: ставим 5, она видна кружком
@@ -325,7 +452,7 @@ def teacher_flows(page, where, errors):
     check(f"учитель, {where}: журнал по предмету без заданий — понятная пустая страница", page.locator(".gb").count() == 0
           and "заданий нет" in page.inner_text("#gradebook"))
     page.select_option("#gbsubj", "Алгебра"); settle(page)
-    check(f"учитель, {where}: журнал по алгебре — урок алгебры (и столбцы «Итого», «Ср. оценка»)", page.locator(".gb thead th").count() == 4)
+    check(f"учитель, {where}: журнал по алгебре — урок и ДЗ алгебры (и столбцы «Итого», «Ср. оценка»)", page.locator(".gb thead th").count() == 5)
     check(f"учитель, {where}: Excel выгружается по выбранному предмету",
           "subject=" in (page.get_attribute("a[download]", "href") or ""))
     page.select_option("#gbsubj", ""); settle(page)
@@ -452,6 +579,7 @@ try:
                     calendar_flows(page, who, where, errors)
                     bell_flows(page, who, where, errors, size)
                     if role == "teacher":
+                        points_flows(page, where, errors)
                         roster_flows(page, where, errors)
                         approval_flows(page, where, errors)
                 except PlaywrightError as e:  # элемент не нашёлся или страница зависла — это тоже поломка

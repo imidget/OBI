@@ -199,19 +199,22 @@ slist.addEventListener('click', async e => {
   box.scrollIntoView({ behavior: 'smooth', block: 'center' });
 });
 
-// Учитель меняет баллы ученику (например, исправляет ошибку проверки). Причина попадёт в историю баллов ученика.
+// Учитель меняет баллы и бонусы ученику (например, исправляет ошибку проверки). Причина попадёт в историю ученика.
 slist.addEventListener('click', async e => {
   const b = e.target.closest('[data-points]');
   if (!b) return;
-  const n = prompt(`Сколько баллов начислить ученику ${b.dataset.who}?\nЧтобы списать, укажите число с минусом, например -10.`);
+  const n = prompt(`Сколько БАЛЛОВ (рейтинг) начислить ученику ${b.dataset.who}?\nЧтобы списать, укажите число с минусом, например -10. Если баллы не меняются — 0.`, '0');
   if (n === null) return;
-  const delta = parseInt(n, 10);
-  if (!delta) { alert('Нужно целое число, не ноль.'); return }
-  const reason = prompt('Причина (ученик увидит её в истории баллов):');
+  const m = prompt('Сколько БОНУСОВ (для «Подарочков») начислить?\nЕсли бонусы не меняются — 0.', n);
+  if (m === null) return;
+  const whole = /^\s*[-−+]?\d+\s*$/, num = x => parseInt(x.replace('−', '-'), 10);
+  if (!whole.test(n) || !whole.test(m) || (!num(n) && !num(m))) { alert('Нужны целые числа, и хотя бы одно — не ноль.'); return }
+  const delta = num(n), bonus = num(m);
+  const reason = prompt('Причина (ученик увидит её в истории):');
   if (reason === null) return;
-  const r = await api('/api/students/' + b.dataset.points + '/points', 'POST', { delta, reason });
+  const r = await api('/api/students/' + b.dataset.points + '/points', 'POST', { delta, bonus, reason });
   const box = document.getElementById('resetbox');
-  box.innerHTML = `<div class="card" style="margin-bottom:14px"><p style="margin:0;color:${r.ok ? 'var(--ink)' : 'var(--bad)'}">${r.ok ? `Готово: ${delta > 0 ? '+' : ''}${delta} баллов, ${esc(b.dataset.who)}.` : esc(r.error)}</p></div>`;
+  box.innerHTML = `<div class="card" style="margin-bottom:14px"><p style="margin:0;color:${r.ok ? 'var(--ink)' : 'var(--bad)'}">${r.ok ? `Готово: ${[delta && (delta > 0 ? '+' : '') + ptsText(delta), bonus && (bonus > 0 ? '+' : '') + bonusText(bonus)].filter(Boolean).join(', ')} — ${esc(b.dataset.who)}.` : esc(r.error)}</p></div>`;
 });
 
 // Учитель нажал «Написать» в списке учеников — открываем переписку с ним

@@ -62,7 +62,7 @@ async function chkHomework() {
 <div class="card" data-hwcard="${h.id}" style="margin-bottom:14px"><div class="row"><h3 style="margin:0">${h.subject ? subjTag(h.subject) + ' ' : ''}${esc(h.title)}</h3><div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">${h.can_edit ? '<button class="btn alt" data-cedit>Изменить</button>' : ''}${copyBtn('hw', h.id, h.cls)}${h.can_edit ? '<button class="btn alt" data-cdel>Удалить</button>' : ''}</div></div>
 ${h.text ? `<p style="white-space:pre-wrap;color:var(--ink)">${mathText(h.text)}</p>` : ''}<p class="meta">${h.due ? 'Срок: ' + fmtD(h.due) : 'Без срока'} · заданий: ${h.tasks}${h.personal ? ' · личное задание' : ''}${h.can_edit ? '' : ' · выдал: ' + esc(h.author) + ' (изменить или удалить может только автор)'}</p><div data-ceditbox></div></div>
 <div class="chk-sum"><span>✓ сделали: <b>${counts('done') + counts('done_late')}</b></span><span>📝 ждут проверки: <b>${counts('pending')}</b></span><span>⏳ в процессе: <b>${counts('progress')}</b></span><span>✖ не сдали в срок: <b>${counts('missed')}</b></span><span>не начинали: <b>${counts('todo')}</b></span></div>
-<div class="card">${r.students.length ? r.students.map(x => `<div class="list-row go" data-cstudent="${x.id}" data-name="${esc(x.student)}" role="button" tabindex="0"><span class="ni" aria-hidden="true">🧑‍🎓</span><div class="grow"><b>${esc(x.student)}</b><div class="meta">${x.total ? `решено ${x.done} из ${x.total}` : 'без заданий'}${x.pending ? ` · на проверке: ${x.pending}` : ''}${x.extended ? ` · личный срок до ${fmtD(x.due)}` : ''}</div></div>${gradeBadge(x.grade, x.manual)} ${stateTag(x)}</div>`).join('') : '<p>В классе пока нет учеников.</p>'}</div>`;
+<div class="card">${r.students.length ? r.students.map(x => `<div class="list-row go" data-cstudent="${x.id}" data-name="${esc(x.student)}" role="button" tabindex="0"><span class="ni" aria-hidden="true">🧑‍🎓</span><div class="grow"><b>${esc(x.student)}</b><div class="meta">${x.total ? (x.finished || !x.answered ? `верно ${x.done} из ${x.total} · ${ptsText(x.score)} из ${x.max}` : `не завершил · ответов: ${x.answered} из ${x.total}`) : 'без заданий'}${x.pending ? ` · на проверке: ${x.pending}` : ''}${x.extended ? ` · личный срок до ${fmtD(x.due)}` : ''}</div></div>${gradeBadge(x.grade, x.manual)} ${stateTag(x)}</div>`).join('') : '<p>В классе пока нет учеников.</p>'}</div>`;
 }
 async function chkStudent() {
   const r = await api(`/api/check/hw/${chk.hw}/student/${chk.student}`);
@@ -72,27 +72,28 @@ async function chkStudent() {
     let body;
     if (t.type == 'text') {
       const s = t.submission;
-      if (!s) body = '<p class="meta">Ответа пока нет.</p>';
+      if (!s) body = `<p class="meta">${r.state.finished ? 'Ответа нет.' : 'Ответ придёт, когда ученик нажмёт «Завершить».'}</p>`;
       else {
-        const st = { pending: ['ждёт проверки', 'var(--sage-d)', 'var(--card)'], accepted: ['принято', 'var(--ok)', '#fff'], returned: ['возвращено на доработку', 'var(--rose)', ''] }[s.status];
+        const st = { pending: ['ждёт проверки', 'var(--sage-d)', 'var(--card)'], accepted: ['проверено' + (s.pts == null ? '' : `: ${ptsText(s.pts)} из ${t.max}`), 'var(--ok)', '#fff'], returned: ['возвращено на доработку', 'var(--rose)', ''] }[s.status];
         body = `<p style="margin:6px 0"><span class="tag" style="background:${st[1]};${st[2] ? 'color:' + st[2] : ''}">${st[0]}</span> <span class="meta">отправлено ${fmtTime(s.submitted_at)}</span></p>
 ${s.answer ? `<div class="chk-answer">${esc(s.answer)}</div>` : ''}${s.photos.length ? `<div class="thumbs">${photoThumbs(s.photos)}</div>` : ''}
 ${s.comment ? `<p style="color:var(--ink);margin:6px 0">💬 Ваш комментарий: ${esc(s.comment)}</p>` : ''}
 ${s.status == 'pending' ? `<div class="chk-review" data-review="${t.idx}"><label class="meta" style="display:block;margin-top:8px">Комментарий ученику (при возврате — обязательно)<textarea class="fld" rows="3" data-rcomment placeholder="Например: верно, но добавь пример с числами"></textarea></label>
-<div class="row" style="justify-content:flex-start;gap:8px;flex-wrap:wrap"><button class="btn" data-raccept>Принять</button><button class="btn alt" data-rreturn>Вернуть на доработку</button><span class="meta" data-rmsg role="status"></span></div></div>` : ''}`;
+${r.state.late ? '<p class="meta" style="margin:4px 0">⏰ ДЗ сдано с опозданием. Если это важно, учтите в баллах сами.</p>' : ''}<div class="row" style="justify-content:flex-start;gap:8px;flex-wrap:wrap"><label>Баллы <input type="number" class="fld" data-rpts min="0" max="${t.max}" step="1" value="${t.max}" style="width:90px;margin:0" aria-label="Баллы за ответ"> из ${t.max}</label><button class="btn" data-raccept>Поставить баллы</button><button class="btn alt" data-rreturn>Вернуть на доработку</button><span class="meta" data-rmsg role="status"></span></div></div>` : ''}`;
       }
     } else {
       body = `<p class="meta" style="margin:6px 0">Верный ответ: <b style="color:var(--ink)">${esc(t.a)}</b></p>` + (t.solved
-        ? `<p style="margin:0"><span class="tag" style="background:var(--ok);color:#fff">решено</span> <span class="meta">${fmtTime(t.at)} · +${t.pts} ${t.pts < 10 ? '(с опозданием)' : ''}</span></p>`
-        : '<p style="margin:0"><span class="tag" style="background:var(--rose)">не решено</span></p>');
+        ? `<p style="margin:0"><span class="tag" style="background:var(--ok);color:#fff">решено</span> <span class="meta">${fmtTime(t.at)} · ${ptsText(t.pts)}${t.pts > t.max ? '' : ` из ${t.max}`}</span></p>`
+        : !r.state.finished ? '<p class="meta" style="margin:0">Ученик ещё не завершил задание.</p>'
+        : `<p style="margin:0"><span class="tag" style="background:var(--rose)">неверно</span>${t.given ? ` <span class="meta">ответ ученика: <b style="color:var(--ink)">${esc(t.given)}</b></span>` : ''}</p>`);
     }
     return `<div class="card" style="margin-bottom:12px"><p style="color:var(--ink);margin:0"><b>Задание ${t.idx + 1}.</b> <span style="white-space:pre-wrap">${mathText(t.q)}</span></p>${taskImg(t.img)}${body}</div>`;
   };
   chkSection.innerHTML = `<h1>Проверка</h1>${chkCrumbs()}
-<div class="row" style="flex-wrap:wrap;gap:8px;margin-bottom:12px"><div><h2 style="margin:0">${esc(r.student.name)}</h2><p class="meta" style="margin:2px 0 0">«${esc(r.hw.title)}» · решено ${r.state.done} из ${r.state.total}${r.state.due ? ' · срок ' + fmtD(r.state.due) : ''}${r.state.extended ? ' (личный)' : ''}</p></div>${stateTag(r.state)}</div>
+<div class="row" style="flex-wrap:wrap;gap:8px;margin-bottom:12px"><div><h2 style="margin:0">${esc(r.student.name)}</h2><p class="meta" style="margin:2px 0 0">«${esc(r.hw.title)}» · ${r.state.finished || !r.state.answered ? `верно ${r.state.done} из ${r.state.total} · ${ptsText(r.state.score)} из ${r.state.max}` : `ещё не завершил, ответов: ${r.state.answered} из ${r.state.total}`}${r.state.due ? ' · срок ' + fmtD(r.state.due) : ''}${r.state.extended ? ' (личный)' : ''}</p></div>${stateTag(r.state)}</div>
 <div class="card chk-grade" style="margin-bottom:12px"><div class="row" style="flex-wrap:wrap;gap:10px"><div><b>Оценка:</b> ${r.state.grade ? gradeBadge(r.state.grade, r.state.manual, true) : '<span class="meta">пока нет</span>'}
-<div class="meta" style="margin-top:4px">${r.auto_grade ? `По проценту выполнения — ${r.auto_grade}` : 'Автоматически ставится, когда всё сделано или срок прошёл'} (5 — от ${r.scale.t5}%, 4 — от ${r.scale.t4}%, 3 — от ${r.scale.t3}%)</div></div>
-<div class="grade-pick" role="group" aria-label="Поставить оценку">${[2, 3, 4, 5].map(g => `<button class="btn ${r.state.manual && r.state.grade == g ? '' : 'alt'}" data-cgrade="${g}" aria-pressed="${r.state.manual && r.state.grade == g}">${g}</button>`).join('')}${r.state.manual ? '<button class="btn alt" data-cgrade="" title="Убрать вашу оценку — снова будет по проценту">Авто</button>' : ''}</div></div></div>
+<div class="meta" style="margin-top:4px">${r.auto_grade ? `По набранным баллам — ${r.auto_grade}` : 'Ставится сама, когда ученик завершил задание и вы проверили ответы (или прошёл срок)'} (5 — от ${r.scale.t5}%, 4 — от ${r.scale.t4}%, 3 — от ${r.scale.t3}%)</div></div>
+<div class="grade-pick" role="group" aria-label="Поставить оценку">${[2, 3, 4, 5].map(g => `<button class="btn ${r.state.manual && r.state.grade == g ? '' : 'alt'}" data-cgrade="${g}" aria-pressed="${r.state.manual && r.state.grade == g}">${g}</button>`).join('')}${r.state.manual ? '<button class="btn alt" data-cgrade="" title="Убрать вашу оценку — снова будет по баллам">Авто</button>' : ''}</div></div></div>
 ${r.tasks.length ? r.tasks.map(task).join('') : '<div class="card"><p>В этом задании нет задач — только описание.</p></div>'}
 <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn alt" data-cnav="${r.prev ?? ''}" ${r.prev ? '' : 'disabled'}>← Предыдущий ученик</button><button class="btn alt" data-crumb="hw">Весь класс</button><button class="btn alt" data-cnav="${r.next ?? ''}" ${r.next ? '' : 'disabled'}>Следующий ученик →</button></div>`;
 }
@@ -134,7 +135,9 @@ chkSection.addEventListener('click', async e => {
     const accept = !!e.target.closest('[data-raccept]'), comment = rv.querySelector('[data-rcomment]').value.trim();
     const msg = rv.querySelector('[data-rmsg]');
     if (!accept && !comment) { msg.style.color = 'var(--bad)'; msg.textContent = 'Напишите, что нужно исправить.'; return }
-    const r = await api('/api/submissions/review', 'POST', { student_id: chk.student, hw_id: chk.hw, idx: +rv.dataset.review, accept, comment });
+    const pin = rv.querySelector('[data-rpts]'), points = +pin.value;
+    if (accept && !(pin.value.trim() && Number.isInteger(points) && points >= 0 && points <= +pin.max)) { msg.style.color = 'var(--bad)'; msg.textContent = `Поставьте баллы — целое число от 0 до ${pin.max}.`; return }
+    const r = await api('/api/submissions/review', 'POST', { student_id: chk.student, hw_id: chk.hw, idx: +rv.dataset.review, accept, comment, points });
     if (!r.ok) { msg.style.color = 'var(--bad)'; msg.textContent = r.error; return }
     return chkStudent();
   }

@@ -17,14 +17,12 @@ from datetime import datetime, timedelta
 
 from werkzeug.security import check_password_hash, generate_password_hash
 
-import answers
 from clock import MOSCOW, now_iso
 from db import connect
 
 STUDENT, TEACHER, PARENT = "student", "teacher", "parent"
 MIN_PASSWORD = {STUDENT: 6, TEACHER: 10, PARENT: 8}
 MAX_CLASS_SIZE = 40  # не больше 40 учеников в одном классе
-POINTS_ON_TIME, POINTS_LATE = 10, 5  # баллы за задание: вовремя / опоздание до 24 часов
 
 CLASS_PATTERN = re.compile(r"^(\d{1,2})([А-ЯЁ])$")
 NAME_PATTERN = re.compile(r"^[A-Za-zА-ЯЁа-яё][A-Za-zА-ЯЁа-яё' -]{0,39}$")
@@ -128,7 +126,7 @@ def public_user(row):
         return None
     user = {"id": row["id"], "role": row["role"]}
     if row["role"] == STUDENT:
-        user.update(surname=row["surname"], name=row["name"], cls=row["cls"], pts=row["pts"],
+        user.update(surname=row["surname"], name=row["name"], cls=row["cls"], pts=row["pts"], bonus=row["bonus"],
                     emoji=row["emoji"] or "", photo=bool(row["photo"]))
     else:
         user.update(surname=row["surname"], name=row["name"], patronymic=row["patronymic"] or "")
@@ -317,16 +315,17 @@ def reset_password(user_id, role=STUDENT):
 
 # ---------- Домашние задания ----------
 
-def points_for(due, now=None):
-    """Баллы за задание: срок — конец указанного дня по Москве (23:59:59)."""
+def points_for(full, due, now=None):
+    """Баллы за верное задание ДЗ, которое стоит full: вовремя — все, опоздание до 24 часов — половина
+    (с округлением вверх), позже — 0. Срок — конец указанного дня по Москве (23:59:59)."""
     if not due:
-        return POINTS_ON_TIME
+        return full
     now = now or datetime.now(MOSCOW)
     deadline = datetime.fromisoformat(due + "T23:59:59").replace(tzinfo=MOSCOW)
     if now <= deadline:
-        return POINTS_ON_TIME
+        return full
     if now <= deadline + timedelta(hours=24):
-        return POINTS_LATE
+        return (full + 1) // 2
     return 0
 
 
@@ -354,6 +353,12 @@ def _clean_tasks(tasks):
             item = {"q": fit(q, 2000, f"Задание {n}"), "a": a[:100] if kind == "number" else "",
                     "s": fit(t.get("s"), 2000, f"Решение к заданию {n}"),
                     "type": kind}
+            hint = fit(t.get("h"), 1000, f"Подсказка к заданию {n}")
+            if kind == "text":  # сколько баллов стоит развёрнутый ответ, решает учитель
+                import wallet
+                item["pts"] = wallet.clean_text_points(t.get("pts"), n)
+            if hint:  # видна после завершения ДЗ, в «Работе над ошибками»
+                item["h"] = hint
             if t.get("img"):
                 import images
                 item["img"] = images.check_task_image(str(t["img"]))
@@ -454,6 +459,9 @@ def delete_homework(hw_id):
         conn.execute("DELETE FROM solved WHERE hw_id = ?", (hw_id,))
         conn.execute("DELETE FROM extensions WHERE hw_id = ?", (hw_id,))
         conn.execute("DELETE FROM submissions WHERE hw_id = ?", (hw_id,))
+        conn.execute("DELETE FROM hw_answers WHERE hw_id = ?", (hw_id,))
+        conn.execute("DELETE FROM hw_finished WHERE hw_id = ?", (hw_id,))
+        conn.execute("DELETE FROM attempts WHERE kind = 'hw' AND hw_id = ?", (hw_id,))
 
 
 def personal_due(conn, hw_row, user_id):
@@ -464,7 +472,10 @@ def personal_due(conn, hw_row, user_id):
 
 
 def list_homework(cls, with_answers, user_id=None):
-    """Задания класса. Ученику — без ответов и решений, зато с отметкой, что решено, и личным сроком."""
+    """Задания класса. Ученику — без ответов и решений, зато с его ответами и личным сроком.
+    Верно ли решено (solved), ученик видит только после «Завершить» — см. handin.py."""
+    import handin
+    import wallet
     cls = normalize_class(cls)
     with connect() as conn:
         if user_id:  # ученик видит ДЗ всему классу и выданные лично ему
@@ -476,26 +487,35 @@ def list_homework(cls, with_answers, user_id=None):
         teacher_ids = {r["created_by"] for r in rows if r["created_by"]}
         teacher_names = {t["id"]: full_name(t) for t in conn.execute(
             f"SELECT * FROM users WHERE id IN ({','.join('?' * len(teacher_ids))})", tuple(teacher_ids))} if teacher_ids else {}
-        solved, dues, subs = set(), {}, {}
+        solved, dues, subs, drafts, handed = {}, {}, {}, {}, {}
         if user_id:
-            solved = {(r["hw_id"], r["idx"]) for r in conn.execute(
-                "SELECT hw_id, idx FROM solved WHERE user_id = ?", (user_id,))}
+            solved = {(r["hw_id"], r["idx"]): (r["pts"], r["max_pts"]) for r in conn.execute(
+                "SELECT hw_id, idx, pts, max_pts FROM solved WHERE user_id = ?", (user_id,))}
             dues = {r["id"]: personal_due(conn, r, user_id) for r in rows}
             subs = {(r["hw_id"], r["idx"]): dict(r) for r in conn.execute(
-                "SELECT hw_id, idx, answer, status, comment, photos FROM submissions WHERE user_id = ?", (user_id,))}
+                "SELECT hw_id, idx, answer, status, comment, photos, pts FROM submissions WHERE user_id = ?", (user_id,))}
+            drafts = {(r["hw_id"], r["idx"]): dict(r) for r in conn.execute(
+                "SELECT hw_id, idx, answer, photos FROM hw_answers WHERE user_id = ?", (user_id,))}
+            handed = {r["id"]: handin.progress(conn, r["id"], user_id, len(json.loads(r["tasks"]))) for r in rows}
     result = []
     for r in rows:
         tasks = json.loads(r["tasks"])
         if not with_answers:
             view = []
             for i, t in enumerate(tasks):
-                item = {"q": t["q"], "type": t.get("type", "number"), "solved": (r["id"], i) in solved}
+                item = {"q": t["q"], "type": t.get("type", "number"), "solved": (r["id"], i) in solved, "max": wallet.task_max(t)}
+                if (r["id"], i) in solved:
+                    item["pts"] = solved[(r["id"], i)][0]
                 if t.get("img"):
                     item["img"] = t["img"]
-                sub = subs.get((r["id"], i))
-                if sub:  # развёрнутый ответ: что отправил и что сказал учитель
+                mine, sub = drafts.get((r["id"], i)), subs.get((r["id"], i))
+                if mine:  # сохранённый ответ (до «Завершить» его можно менять)
+                    item.update(answer=mine["answer"], photos=json.loads(mine["photos"] or "[]"))
+                if sub and not (mine and sub["status"] == "returned" and not handed[r["id"]]["finished"]):  # развёрнутый ответ: что отправил и что сказал учитель
                     item.update(answer=sub["answer"], status=sub["status"], comment=sub["comment"],
                                 photos=json.loads(sub["photos"] or "[]"))
+                    if sub["status"] == "accepted" and sub["pts"] is not None:
+                        item["pts"] = sub["pts"]
                 view.append(item)
             tasks = view
         item = {"id": r["id"], "title": r["title"], "text": r["text"], "due": r["due"], "tasks": tasks,
@@ -504,62 +524,27 @@ def list_homework(cls, with_answers, user_id=None):
                 "teacher_id": r["created_by"], "created": r["created"]}
         if user_id:
             item["due"], item["extended"] = dues[r["id"]]
-            item.update(_student_grade(r, tasks, item["due"], user_id))
+            p = handed[r["id"]]
+            item.update(finished=p["finished"], left=p["left"], returned=p["returned"], pending=p["pending"],
+                        pts=sum(v[0] for (hid, _), v in solved.items() if hid == r["id"]))
+            item["score"], item["max"] = wallet.homework_score(json.loads(r["tasks"]), {i: v for (hid, i), v in solved.items() if hid == r["id"]})
+            item["late"] = bool(item["due"] and (p["finished_at"] or "")[:10] > item["due"])
+            item.update(_student_grade(r, item, user_id, p))
         elif r["student_id"]:
             item["for_student"] = {"id": r["student_id"], "name": f"{r['s_surname']} {r['s_name']}"}
         result.append(item)
     return result
 
 
-def _student_grade(hw, tasks, due, user_id):
+def _student_grade(hw, item, user_id, handed):
     """Оценка ученика за ДЗ (ручная или по порогам), когда работа закончена."""
     import grading
-    total, done = len(tasks), sum(1 for t in tasks if t["solved"])
-    pending = sum(1 for t in tasks if t.get("status") == "pending" and not t["solved"])
-    overdue = bool(due) and due < datetime.now(MOSCOW).date().isoformat()
+    overdue = bool(item["due"]) and item["due"] < datetime.now(MOSCOW).date().isoformat()
     with connect() as conn:
         mg = grading.manual(conn, "hw", hw["id"], user_id)
-    g = grading.homework_grade(done, total, pending, overdue, mg, grading.scale(hw["created_by"]))
+    g = grading.homework_grade(item["score"], item["max"], handed["pending"], overdue, mg, grading.scale(hw["created_by"]),
+                               handed["finished"], handed["returned"])
     return {"grade": g["grade"], "grade_manual": g["manual"]}
-
-
-def check_answer(user_row, hw_id, idx, answer):
-    """Проверяет ответ ученика и начисляет баллы (один раз за задание)."""
-    with connect() as conn:
-        hw = conn.execute("SELECT * FROM homework WHERE id = ?", (hw_id,)).fetchone()
-        if hw is None or hw["cls"] != user_row["cls"] or hw["student_id"] not in (None, user_row["id"]):
-            raise AccountError("Задание не найдено.")
-        tasks = json.loads(hw["tasks"])
-        if not 0 <= idx < len(tasks):
-            raise AccountError("Задание не найдено.")
-        task = tasks[idx]
-        if task.get("type") == "text":
-            raise AccountError("Это задание с развёрнутым ответом — его проверяет учитель.")
-        if not answers.same(answer, task["a"]):
-            hint = task["s"].split(".")[0].split(":")[0] if task["s"] else ""
-            return {"correct": False, "hint": hint}
-
-        # Отметка «решено» и баллы сохраняются вместе. INSERT OR IGNORE не даст начислить
-        # баллы дважды, даже если ученик нажмёт «Проверить» два раза одновременно.
-        conn.execute("BEGIN IMMEDIATE")
-        try:
-            pts_for_task = points_for(personal_due(conn, hw, user_row["id"])[0])
-            cur = conn.execute("INSERT OR IGNORE INTO solved VALUES (?, ?, ?, ?, ?)",
-                               (user_row["id"], hw_id, idx, pts_for_task,
-                                now_iso()))
-            already = cur.rowcount == 0
-            awarded = 0 if already else pts_for_task
-            if awarded:
-                conn.execute("UPDATE users SET pts = pts + ? WHERE id = ?", (awarded, user_row["id"]))
-                conn.execute("INSERT INTO points_log (user_id, delta, reason, created) VALUES (?, ?, ?, ?)",
-                             (user_row["id"], awarded, f"Домашнее задание «{hw['title']}», задание {idx + 1}",
-                              now_iso()))
-            conn.execute("COMMIT")
-        except Exception:
-            conn.execute("ROLLBACK")
-            raise
-        pts = conn.execute("SELECT pts FROM users WHERE id = ?", (user_row["id"],)).fetchone()["pts"]
-    return {"correct": True, "solution": task["s"], "already": bool(already), "awarded": awarded, "pts": pts}
 
 
 # ---------- Рейтинг, ученики, прогресс ----------
@@ -733,7 +718,10 @@ def progress(cls):
 # ---------- Развёрнутые ответы: ученик отправляет, учитель проверяет ----------
 
 def submit_text(user_row, hw_id, idx, answer, photos=None):
-    """Развёрнутый ответ: текст, фото решения (до трёх) или и то и другое."""
+    """Исправленный развёрнутый ответ, который учитель вернул на доработку: текст, фото (до трёх) или и то и другое.
+    Первый раз ответы уходят учителю сразу все, по кнопке «Завершить», — см. handin.py."""
+    import handin
+    import wallet
     import images
     answer = (answer or "").strip()
     photos = images.check_answer_photos(user_row, photos if isinstance(photos, list) else [])
@@ -750,8 +738,14 @@ def submit_text(user_row, hw_id, idx, answer, photos=None):
             raise AccountError("Задание не найдено.")
         old = conn.execute("SELECT status FROM submissions WHERE user_id = ? AND hw_id = ? AND idx = ?",
                            (user_row["id"], hw_id, idx)).fetchone()
+        if not handin.finished_at(conn, hw_id, user_row["id"]):
+            raise AccountError("Ответы уйдут учителю, когда вы нажмёте «Завершить».")
         if old and old["status"] == "accepted":
             raise AccountError("Ответ уже принят учителем.")
+        if old and old["status"] == "pending":
+            raise AccountError("Ответ уже на проверке у учителя.")
+        conn.execute("INSERT OR REPLACE INTO hw_answers (user_id, hw_id, idx, answer, photos, at) VALUES (?, ?, ?, ?, ?, ?)",
+                     (user_row["id"], hw_id, idx, answer, json.dumps(photos), now_iso()))
         conn.execute("INSERT OR REPLACE INTO submissions (user_id, hw_id, idx, answer, status, comment, submitted_at, photos) "
                      "VALUES (?, ?, ?, ?, 'pending', NULL, ?, ?)",
                      (user_row["id"], hw_id, idx, answer, datetime.now(MOSCOW).isoformat(timespec="seconds"),
@@ -760,6 +754,7 @@ def submit_text(user_row, hw_id, idx, answer, photos=None):
 
 def pending_submissions(teacher_id, cls):
     """Ответы учеников класса, которые ждут проверки."""
+    import wallet
     if not teaches(teacher_id, cls):
         raise AccountError("Этот класс не закреплён за вами.")
     cls = normalize_class(cls)
@@ -774,7 +769,8 @@ def pending_submissions(teacher_id, cls):
         q = tasks[r["idx"]]["q"] if r["idx"] < len(tasks) else ""
         result.append({"student_id": r["user_id"], "student": f"{r['surname']} {r['name']}", "hw_id": r["hw_id"],
                        "idx": r["idx"], "title": r["title"], "q": q, "answer": r["answer"], "submitted_at": r["submitted_at"],
-                       "photos": json.loads(r["photos"] or "[]")})
+                       "photos": json.loads(r["photos"] or "[]"),
+                       "max": wallet.task_max(tasks[r["idx"]]) if r["idx"] < len(tasks) else wallet.TASK_POINTS})
     return result
 
 
@@ -786,8 +782,10 @@ def pending_count(teacher_id):
             (teacher_id,)).fetchone()[0]
 
 
-def review_submission(teacher_row, student_id, hw_id, idx, accept, comment):
-    """Учитель принимает ответ (баллы — по времени отправки) или возвращает с комментарием."""
+def review_submission(teacher_row, student_id, hw_id, idx, accept, comment, points=None):
+    """Учитель ставит баллы за развёрнутый ответ (от 0 до назначенных) или возвращает его с комментарием.
+    Опоздание учитель учитывает сам: сколько поставил, столько ученик и получит. points не указаны — максимум."""
+    import wallet
     comment = (comment or "").strip()[:2000]
     if not accept and not comment:
         raise AccountError("Напишите, что нужно исправить.")
@@ -803,17 +801,19 @@ def review_submission(teacher_row, student_id, hw_id, idx, accept, comment):
         try:
             awarded = 0
             if accept:
-                hw = conn.execute("SELECT * FROM homework WHERE id = ?", (hw_id,)).fetchone()
-                due = personal_due(conn, hw, student_id)[0]
-                awarded = points_for(due, datetime.fromisoformat(sub["submitted_at"]))
-                cur = conn.execute("INSERT OR IGNORE INTO solved VALUES (?, ?, ?, ?, ?)", (student_id, hw_id, idx, awarded, now))
-                if cur.rowcount == 1 and awarded:
-                    conn.execute("UPDATE users SET pts = pts + ? WHERE id = ?", (awarded, student_id))
-                    conn.execute("INSERT INTO points_log (user_id, delta, reason, created) VALUES (?, ?, ?, ?)",
-                                 (student_id, awarded, f"Домашнее задание «{sub['title']}», задание {idx + 1} (проверил учитель)", now))
-            conn.execute("UPDATE submissions SET status = ?, comment = ?, reviewed_at = ?, reviewed_by = ? "
+                task = json.loads(conn.execute("SELECT tasks FROM homework WHERE id = ?", (hw_id,)).fetchone()["tasks"])[idx]
+                full = wallet.task_max(task)
+                awarded = full if points is None else wallet.given_points(points, full)
+                if awarded:  # 0 баллов — проверено, но не засчитано
+                    cur = conn.execute("INSERT OR IGNORE INTO solved (user_id, hw_id, idx, pts, at, max_pts) VALUES (?, ?, ?, ?, ?, ?)",
+                                       (student_id, hw_id, idx, awarded, now, full))
+                    if cur.rowcount == 1:
+                        wallet.give(conn, student_id, awarded, awarded,
+                                    f"Домашнее задание «{sub['title']}», задание {idx + 1} (проверил учитель)")
+            conn.execute("UPDATE submissions SET status = ?, comment = ?, reviewed_at = ?, reviewed_by = ?, pts = ? "
                          "WHERE user_id = ? AND hw_id = ? AND idx = ?",
-                         ("accepted" if accept else "returned", comment or None, now, teacher_row["id"], student_id, hw_id, idx))
+                         ("accepted" if accept else "returned", comment or None, now, teacher_row["id"], awarded if accept else None,
+                          student_id, hw_id, idx))
             conn.execute("COMMIT")
         except Exception:
             conn.execute("ROLLBACK")

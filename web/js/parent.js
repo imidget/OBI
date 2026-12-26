@@ -18,21 +18,21 @@ async function renderParentHome() {
   const pick = kids.length > 1 ? `<div class="sw" role="group" aria-label="Ребёнок" style="margin-bottom:12px">${kids.map(k => `<button class="btn ${k.id == parentChild ? '' : 'alt'}" data-pchild="${k.id}" aria-pressed="${k.id == parentChild}">${esc(k.name)}, ${esc(k.cls)}</button>`).join('')}</div>` : '';
   const ch = r.child;
   const hw = r.homework.length ? r.homework.map(h => { const [label, bg, fg] = HW_STATUS[h.status];
-    return `<div class="list-row"><span class="ni" aria-hidden="true">📚</span><div class="grow">${subjTag(h.subject)} <b>${esc(h.title)}</b>${h.personal ? ' <span class="tag" style="background:var(--sky)">личное</span>' : ''}<div class="meta">${h.due ? 'Срок: ' + fmtD(h.due) : 'Без срока'}${h.extended ? ' (продлён)' : ''}${h.total ? ` · сделано ${h.done} из ${h.total}` : ''}${h.pending ? ` · на проверке у учителя: ${h.pending}` : ''}</div></div>${gradeBadge(h.grade)} <span class="tag" style="background:${bg};${fg ? 'color:' + fg : ''}">${label}</span></div>` }).join('')
+    return `<div class="list-row"><span class="ni" aria-hidden="true">📚</span><div class="grow">${subjTag(h.subject)} <b>${esc(h.title)}</b>${h.personal ? ' <span class="tag" style="background:var(--sky)">личное</span>' : ''}<div class="meta">${h.due ? 'Срок: ' + fmtD(h.due) : 'Без срока'}${h.extended ? ' (продлён)' : ''}${h.total ? ` · ${h.finished ? `${ptsText(h.score)} из ${h.max}, верно ${h.done} из ${h.total}` : `заданий: ${h.total}, ещё не завершено`}` : ''}${h.pending ? ` · на проверке у учителя: ${h.pending}` : ''}</div></div>${gradeBadge(h.grade)} <span class="tag" style="background:${bg};${fg ? 'color:' + fg : ''}">${label}</span></div>` }).join('')
     : '<p>Домашних заданий пока нет.</p>';
-  const ls = r.lessons.length ? r.lessons.map(l => `<div class="list-row"><span class="ni" aria-hidden="true">📖</span><div class="grow"><b>${esc(l.title)}</b><div class="meta">${l.day ? fmtD(l.day) : ''}</div></div>${gradeBadge(l.grade)} <span class="tag">${!l.answered ? 'не отвечал' : l.graded ? `верно ${l.score} из ${l.graded}` : 'ответил'}</span></div>`).join('')
+  const ls = r.lessons.length ? r.lessons.map(l => `<div class="list-row"><span class="ni" aria-hidden="true">📖</span><div class="grow"><b>${esc(l.title)}</b><div class="meta">${l.day ? fmtD(l.day) : ''}</div></div>${gradeBadge(l.grade)} <span class="tag">${!l.answered ? 'не отвечал' : l.max ? `баллы: ${l.points} из ${l.max}${l.pending ? ' · на проверке' : l.graded ? ` · верно ${l.score} из ${l.graded}` : ''}` : 'ответил'}</span></div>`).join('')
     : '<p>Уроков пока не было.</p>';
-  const hist = r.history.length ? r.history.map(e => `<div class="list-row"><div class="grow">${esc(e.reason)}<div class="meta">${fmtTime(e.at)}</div></div><b style="color:${e.delta > 0 ? 'var(--ok)' : 'var(--bad)'}">${e.delta > 0 ? '+' : '−'}${Math.abs(e.delta)}</b></div>`).join('') : '<p>Начислений пока нет.</p>';
+  const hist = r.history.length ? r.history.map(e => `<div class="list-row"><div class="grow">${esc(e.reason)}<div class="meta">${fmtTime(e.at)}</div></div>${sumHTML(e)}</div>`).join('') : '<p>Начислений пока нет.</p>';
   hgrid.innerHTML = `${pick}<div class="dash-stack">
 <div class="tiles">
 <div class="card tile"><h3>👤 ${esc(ch.surname)} ${esc(ch.name)}</h3><p>Класс ${esc(ch.cls)}</p></div>
-<div class="card tile"><h3>⭐ Баллы</h3><div class="big">${r.pts}</div><p>за задания</p></div>
+<div class="card tile"><h3>⭐ Баллы</h3><div class="big">${r.pts}</div><p>за уроки и ДЗ<br>🎁 Бонусы для подарков: <b style="color:var(--ink)">${r.bonus}</b></p></div>
 <div class="card tile"><h3>🏆 Рейтинг</h3><div class="big">${r.place || '—'}</div><p>место из ${r.class_size} в классе</p></div>
 <div class="card tile"><h3>📈 За 30 дней</h3><div class="big">${r.month_pct ?? '—'}${r.month_pct == null ? '' : '%'}</div><p>выполнено из заданий со сроком в эти дни${r.month_grade != null ? `<br>Средняя оценка: <b style="color:var(--ink)">${fmtAvg(r.month_grade)}</b>` : ''}</p></div>
 </div>
 <div class="card"><h3>📚 Домашние задания</h3>${hw}</div>
 <div class="card"><h3>📖 Уроки</h3>${ls}</div>
-<div class="card"><h3>⭐ История баллов</h3>${hist}</div>
+<div class="card"><h3>⭐ История баллов и бонусов</h3>${hist}</div>
 <div class="card"><h3>👩‍🏫 Учителя класса</h3><p>${r.teachers.length ? r.teachers.map(esc).join('<br>') : 'Учителя ещё не закреплены за классом.'}</p></div>
 </div>`;
 }
@@ -63,7 +63,7 @@ async function renderParentCodeCard() {
   if (!box) { box = document.createElement('div'); box.id = 'pparents'; box.className = 'card'; box.style.marginTop = '14px'; pcard.after(box) }
   const r = await api('/api/parents');
   const list = r.ok ? r.parents : [];
-  box.innerHTML = `<h3>👨‍👩‍👧 Для родителей</h3><p>Родитель сможет только смотреть твои баллы, домашние задания и результаты уроков. Переписку с учителями и тексты ответов он не увидит.</p>
+  box.innerHTML = `<h3>👨‍👩‍👧 Для родителей</h3><p>Родитель сможет только смотреть твои баллы и бонусы, домашние задания и результаты уроков. Переписку с учителями и тексты ответов он не увидит.</p>
 <button class="btn" id="pcodeget">Код для родителя</button><div id="pcodebox" role="status"></div>
 ${list.length ? `<p style="margin-top:12px"><b>Видят твою успеваемость:</b></p>${list.map(p => `<div class="row" style="justify-content:flex-start;gap:10px"><span>${esc(p.name)}</span><button class="btn alt" data-punlink="${p.id}" style="padding:4px 12px">Отвязать</button></div>`).join('')}` : ''}`;
 }

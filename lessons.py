@@ -5,8 +5,13 @@
 - number — ответ числом (так устроены задания из банка ФИПИ);
 - text — развёрнутый ответ, его читает учитель.
 
-Правильные ответы хранятся только на сервере: ученик узнаёт, верно ли он ответил, после ответа.
-В зачёт идёт первый ответ на каждое задание. Баллы за уроки не начисляются.
+Ученик может ошибаться и пробовать снова (правила — в tries.py): после 3 ошибок сервер отдаёт подсказку,
+после 5 — совет обратиться к учителю. Правильный ответ и решение ученику не показываются.
+За решённое задание — баллы и бонусы, тем больше, чем меньше ошибок (wallet.lesson_award): 3 и 3 с первого раза,
+2 и 2 после одной-двух ошибок, 1 и 1 после подсказки, дальше — только 1 балл. Оценка за урок — доля набранных баллов.
+Сколько стоит развёрнутый ответ, назначает учитель; баллы (от 0 до назначенных) он ставит в «Кто прошёл».
+Пока он не проверил, оценки за урок нет. У уроков, созданных раньше, развёрнутые ответы баллов не дают.
+Задание закончено, когда решено или когда ошибок стало 5 (дальше можно пробовать ещё).
 Теория (конспекты и видео) теперь живёт отдельно — в theory.py.
 «Урок дня» — последний урок класса, дата которого не позже сегодняшней.
 """
@@ -18,6 +23,8 @@ from datetime import date
 import accounts
 import answers
 import grading
+import tries
+import wallet
 from accounts import AccountError, STUDENT
 from activity import today
 from clock import now_iso
@@ -39,6 +46,9 @@ def _clean_question(i, q):
         import images
         img = images.check_task_image(str(q["img"]))
     item = _clean_question_body(i, q, kind, text, tag)
+    hint = accounts.fit(q.get("h"), 1000, f"Подсказка к заданию {i + 1}")
+    if item and hint and kind != "text":
+        item["h"] = hint
     if item and img:
         item["img"] = img
     return item
@@ -73,7 +83,7 @@ def _clean_question_body(i, q, kind, text, tag):
         return {"type": "number", "q": text, "a": a, "s": accounts.fit(q.get("s"), 2000, f"Решение к заданию {i + 1}"), "tag": tag}
     if not text:
         return None
-    return {"type": "text", "q": text, "tag": tag}
+    return {"type": "text", "q": text, "tag": tag, "pts": wallet.clean_text_points(q.get("pts"), i + 1)}
 
 
 def _clean(data):
@@ -142,13 +152,45 @@ def delete(teacher_row, lesson_id):
         conn.execute("DELETE FROM lessons WHERE id = ?", (lesson_id,))
 
 
+def closed(row, question):
+    """Задание закончено: решено, отправлен развёрнутый ответ или ошибок уже 5 (пусто — ответ по старому правилу)."""
+    return bool(row["correct"]) or question["type"] == "text" or row["mistakes"] is None \
+        or row["mistakes"] >= tries.SOLUTION_AFTER
+
+
+def points(row, question):
+    """Баллы за задание. Старый ответ (до подсчёта ошибок) засчитан с первого раза."""
+    if question["type"] == "text":
+        return row["pts"] or 0
+    if not row["correct"]:
+        return 0
+    return wallet.lesson_award(row["mistakes"] or 0)[0]
+
+
+def question_max(question):
+    """Сколько баллов стоит задание (развёрнутый ответ из старого урока — 0)."""
+    return question.get("pts", 0) if question["type"] == "text" else wallet.TASK_POINTS
+
+
+def max_points(questions):
+    return sum(question_max(q) for q in questions)
+
+
+def waits(row, question):
+    """Развёрнутый ответ ждёт, когда учитель поставит баллы."""
+    return question["type"] == "text" and question_max(question) > 0 and row["pts"] is None
+
+
 def _status(conn, user_id, lesson_id, questions):
-    """answered — на сколько заданий ответил; score — сколько верных из graded (проверяемых автоматически)."""
-    rows = conn.execute("SELECT idx, correct FROM lesson_answers WHERE user_id = ? AND lesson_id = ?",
-                        (user_id, lesson_id)).fetchall()
+    """answered — сколько заданий закончено; score — сколько верных из graded (проверяемых автоматически);
+    points — сколько набрано баллов из max."""
+    rows = [r for r in conn.execute("SELECT idx, correct, mistakes, pts FROM lesson_answers WHERE user_id = ? AND lesson_id = ?",
+                                    (user_id, lesson_id)) if r["idx"] < len(questions) and closed(r, questions[r["idx"]])]
     total = len(questions)
     graded = sum(1 for q in questions if q["type"] != "text")
-    return {"answered": len(rows), "score": sum(r["correct"] for r in rows), "total": total, "graded": graded,
+    return {"points": sum(points(r, questions[r["idx"]]) for r in rows), "max": max_points(questions),
+            "pending": sum(waits(r, questions[r["idx"]]) for r in rows),
+            "answered": len(rows), "score": sum(r["correct"] for r in rows), "total": total, "graded": graded,
             "done": total > 0 and len(rows) >= total}
 
 
@@ -173,8 +215,8 @@ def list_for(user, cls=None):
                                          grading.scale(r["created_by"]))
                 item.update(grade=g["grade"], grade_manual=g["manual"])
             else:
-                done = sum(1 for sid in students if _status(conn, sid, r["id"], qs)["done"])
-                item.update(done=done, students=len(students), can_edit=accounts.can_manage(user["id"], r["created_by"], r["cls"]))
+                states = [_status(conn, sid, r["id"], qs) for sid in students]
+                item.update(done=sum(x["done"] for x in states), pending=sum(x["pending"] for x in states), students=len(students), can_edit=accounts.can_manage(user["id"], r["created_by"], r["cls"]))
             result.append(item)
     return result
 
@@ -190,7 +232,7 @@ def lesson_of_day(cls):
 
 
 def detail(user, lesson_id):
-    """Урок целиком. Ученику — без правильных ответов (кроме заданий, на которые он уже ответил)."""
+    """Урок целиком. Ученику — без правильных ответов, но с его последним ответом, числом ошибок и подсказкой (после трёх)."""
     row = _get(lesson_id)
     _check_access(user, row)
     questions = _questions(row)
@@ -201,36 +243,50 @@ def detail(user, lesson_id):
         return result
     with connect() as conn:
         answers = {r["idx"]: r for r in conn.execute(
-            "SELECT idx, choice, correct, answer FROM lesson_answers WHERE user_id = ? AND lesson_id = ?", (user["id"], lesson_id))}
+            "SELECT idx, choice, correct, answer, mistakes, pts FROM lesson_answers WHERE user_id = ? AND lesson_id = ?", (user["id"], lesson_id))}
         result["status"] = _status(conn, user["id"], lesson_id, questions)
     result["questions"] = []
     for i, q in enumerate(questions):
-        item = {"type": q["type"], "q": q["q"]}
+        item = {"type": q["type"], "q": q["q"], "max": question_max(q)}
         if q.get("img"):
             item["img"] = q["img"]
         if q["type"] == "choice":
             item["options"] = q["options"]
-        if i in answers:  # уже ответил — можно показать, какой ответ был верным
+        if q["type"] != "text":
+            item["worth"] = wallet.lesson_award(0)
+        if i in answers:
             a = answers[i]
-            if q["type"] == "choice":
-                item.update(choice=a["choice"], correct=q["correct"])
-            elif q["type"] == "number":
-                item.update(answer=a["answer"], is_correct=bool(a["correct"]), right=q["a"])
-            else:
-                item.update(answer=a["answer"])
+            item.update({"choice": a["choice"]} if q["type"] == "choice" else {"answer": a["answer"]})
+            item.update(_view(q, a))
         result["questions"].append(item)
     return result
 
 
+def _view(q, row):
+    """Что ученик видит у задания: решено ли, сколько ошибок, подсказка и совет обратиться к учителю."""
+    result = {"solved": bool(row["correct"]), "closed": closed(row, q)}
+    if q["type"] == "text":
+        return {**result, "pts": row["pts"], "waits": waits(row, q)}
+    if row["mistakes"] is None:  # старое правило: засчитан первый ответ, правильный ученик уже видел
+        return {**result, "old": True, "mistakes": 0 if row["correct"] else 1,
+                "right": q["options"][q["correct"]] if q["type"] == "choice" else q["a"]}
+    result["mistakes"] = row["mistakes"]
+    result["worth"] = wallet.lesson_award(row["mistakes"])   # [баллы, бонусы]: получено, а если не решено — можно получить
+    if row["mistakes"] >= tries.HINT_AFTER:
+        result["hint"] = tries.hint_of(q)
+    if row["mistakes"] >= tries.SOLUTION_AFTER and not row["correct"]:
+        result["ask_teacher"] = True
+    return result
+
+
 def answer(student_row, lesson_id, idx, choice=None, text=None):
-    """Ответ ученика на задание урока. В зачёт идёт только первый ответ."""
+    """Ответ ученика на задание урока. Ошибаться можно сколько угодно, после верного ответа задание решено."""
     row = _get(lesson_id)
     _check_access(student_row, row)
     questions = _questions(row)
     if not 0 <= idx < len(questions):
         raise AccountError("Задание не найдено.")
     q = questions[idx]
-    result = {}
     if q["type"] == "choice":
         try:
             choice = int(choice)
@@ -239,26 +295,35 @@ def answer(student_row, lesson_id, idx, choice=None, text=None):
         if not 0 <= choice < len(q["options"]):
             raise AccountError("Задание не найдено.")
         ok, stored = choice == q["correct"], None
-        result = {"correct": ok, "correct_choice": q["correct"]}
     else:
-        stored = str(text or "").strip()[:50] if q["type"] == "number" else accounts.fit(text, 5000, "Ответ")
+        stored = accounts.fit(text, 50 if q["type"] == "number" else 5000, "Ответ")
         if not stored:
             raise AccountError("Напишите ответ.")
         choice = -1
-        if q["type"] == "number":
-            ok = answers.same(stored, q["a"])
-            result = {"correct": ok, "right": q["a"]}
-        else:
-            ok = False  # развёрнутый ответ оценивает учитель
-            result = {"correct": None}
+        ok = q["type"] == "number" and answers.same(stored, q["a"])  # развёрнутый ответ оценивает учитель
+    wrong = int(not ok and q["type"] != "text")
+    key = (student_row["id"], lesson_id, idx)
+    find = "SELECT * FROM lesson_answers WHERE user_id = ? AND lesson_id = ? AND idx = ?"
     with connect() as conn:
-        cur = conn.execute("INSERT OR IGNORE INTO lesson_answers (user_id, lesson_id, idx, choice, correct, at, answer) "
-                           "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                           (student_row["id"], lesson_id, idx, choice, int(ok),
-                            now_iso(), stored))
-        first = cur.rowcount == 1
+        conn.execute("BEGIN IMMEDIATE")  # два ответа сразу не потеряют ошибку
+        try:
+            old = conn.execute(find, key).fetchone()
+            counted = old is None or not (old["correct"] or old["mistakes"] is None or q["type"] == "text")
+            if old is None:
+                conn.execute("INSERT INTO lesson_answers (user_id, lesson_id, idx, choice, correct, at, answer, mistakes) "
+                             "VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (*key, choice, int(ok), now_iso(), stored, wrong))
+            elif counted:
+                conn.execute("UPDATE lesson_answers SET choice = ?, correct = ?, at = ?, answer = ?, mistakes = mistakes + ? "
+                             "WHERE user_id = ? AND lesson_id = ? AND idx = ?", (choice, int(ok), now_iso(), stored, wrong, *key))
+            now = conn.execute(find, key).fetchone()
+            if ok and counted:   # баллы — один раз: у решённого задания counted уже не бывает
+                wallet.give(conn, student_row["id"], *wallet.lesson_award(now["mistakes"]), f"Урок «{row['title']}», задание {idx + 1}")
+            conn.execute("COMMIT")
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
         status = _status(conn, student_row["id"], lesson_id, questions)
-    return {**result, "counted": first, "status": status}
+    return {"correct": None if q["type"] == "text" else ok, "counted": counted, **_view(q, now), "status": status}
 
 
 def progress(teacher_row, lesson_id):
@@ -270,12 +335,46 @@ def progress(teacher_row, lesson_id):
         students = conn.execute("SELECT id, surname, name FROM users WHERE role = ? AND cls = ?", (STUDENT, row["cls"])).fetchall()
         result = []
         for s in students:
-            texts = [{"idx": r["idx"], "q": questions[r["idx"]]["q"], "answer": r["answer"]}
-                     for r in conn.execute("SELECT idx, answer FROM lesson_answers WHERE user_id = ? AND lesson_id = ? ORDER BY idx",
+            texts = [{"idx": r["idx"], "q": questions[r["idx"]]["q"], "answer": r["answer"], "pts": r["pts"], "max": question_max(questions[r["idx"]])}
+                     for r in conn.execute("SELECT idx, answer, pts FROM lesson_answers WHERE user_id = ? AND lesson_id = ? ORDER BY idx",
                                            (s["id"], lesson_id))
                      if r["idx"] < len(questions) and questions[r["idx"]]["type"] == "text"]
-            result.append({"student": f"{s['surname']} {s['name']}", **_status(conn, s["id"], lesson_id, questions), "texts": texts})
+            wrong = [{"idx": r["idx"], "mistakes": r["mistakes"], "solved": bool(r["correct"])} for r in conn.execute(
+                "SELECT idx, mistakes, correct FROM lesson_answers WHERE user_id = ? AND lesson_id = ? AND mistakes > 0 ORDER BY idx",
+                (s["id"], lesson_id))]
+            result.append({"id": s["id"], "mistakes": wrong, "student": f"{s['surname']} {s['name']}", **_status(conn, s["id"], lesson_id, questions), "texts": texts})
     return sorted(result, key=lambda r: r["student"].lower())
+
+
+def review_text(teacher_row, student_id, lesson_id, idx, given):
+    """Учитель ставит баллы за развёрнутый ответ на уроке. Можно исправить: счёт ученика изменится на разницу.
+    Если бонусы уже потрачены, лишнее не уводит счёт в минус."""
+    row = _get(lesson_id)
+    _check_access(teacher_row, row)
+    questions = _questions(row)
+    if not 0 <= idx < len(questions) or questions[idx]["type"] != "text":
+        raise AccountError("Задание не найдено.")
+    limit = question_max(questions[idx])
+    if not limit:
+        raise AccountError("Этот урок создан до появления баллов за развёрнутый ответ.")
+    given = wallet.given_points(given, limit)
+    key = (student_id, lesson_id, idx)
+    with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            old = conn.execute("SELECT pts FROM lesson_answers WHERE user_id = ? AND lesson_id = ? AND idx = ?", key).fetchone()
+            if old is None:
+                raise AccountError("Ученик ещё не ответил на это задание.")
+            have = conn.execute("SELECT pts, bonus FROM users WHERE id = ?", (student_id,)).fetchone()
+            diff = given - (old["pts"] or 0)
+            wallet.give(conn, student_id, max(diff, -have["pts"]), max(diff, -have["bonus"]),
+                        f"Урок «{row['title']}», задание {idx + 1} (проверил учитель)")
+            conn.execute("UPDATE lesson_answers SET pts = ? WHERE user_id = ? AND lesson_id = ? AND idx = ?", (given, *key))
+            conn.execute("COMMIT")
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
+    return {"pts": given, "max": limit}
 
 
 def live(teacher_row, lesson_id):
@@ -287,7 +386,7 @@ def live(teacher_row, lesson_id):
     with connect() as conn:
         students = conn.execute("SELECT id, surname, name FROM users WHERE role = ? AND cls = ?", (STUDENT, row["cls"])).fetchall()
         answers = {}
-        for a in conn.execute("SELECT user_id, idx, choice, correct, answer FROM lesson_answers WHERE lesson_id = ?", (lesson_id,)):
+        for a in conn.execute("SELECT user_id, idx, choice, correct, answer, mistakes FROM lesson_answers WHERE lesson_id = ?", (lesson_id,)):
             answers.setdefault(a["user_id"], {})[a["idx"]] = a
     students = sorted(students, key=lambda s: (s["surname"].lower(), s["name"].lower()))
     tasks = []
@@ -313,9 +412,10 @@ def live(teacher_row, lesson_id):
             elif q["type"] == "text":
                 marks.append({"state": "text", "answer": a["answer"]})
             else:
-                marks.append({"state": "ok" if a["correct"] else "bad",
+                marks.append({"state": "ok" if a["correct"] else "bad", "mistakes": a["mistakes"] or 0,
                               "answer": a["answer"] if q["type"] == "number" else q["options"][a["choice"]]})
-        rows.append({"student": f"{s['surname']} {s['name']}", "marks": marks, "answered": len(mine)})
+        rows.append({"student": f"{s['surname']} {s['name']}", "marks": marks,
+                     "answered": sum(1 for i, a in mine.items() if i < len(questions) and closed(a, questions[i]))})
     return {"id": row["id"], "title": row["title"], "cls": row["cls"], "students": len(students), "tasks": tasks, "rows": rows}
 
 

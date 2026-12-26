@@ -29,6 +29,7 @@ from datetime import datetime, timedelta
 import requests
 
 import accounts
+import handin
 import notify
 from accounts import MOSCOW, STUDENT
 from db import connect
@@ -222,15 +223,6 @@ def submission(student_row, hw_id, background=True):
     return sent
 
 
-def _unfinished(conn, hw, user_id):
-    """Сколько заданий ученик ещё не сделал (ответ на проверке считается сделанным)."""
-    tasks = json.loads(hw["tasks"])
-    done = {r[0] for r in conn.execute("SELECT idx FROM solved WHERE user_id = ? AND hw_id = ?", (user_id, hw["id"]))}
-    done |= {r[0] for r in conn.execute("SELECT idx FROM submissions WHERE user_id = ? AND hw_id = ? AND status != 'returned'",
-                                         (user_id, hw["id"]))}
-    return len(tasks) - len(done & set(range(len(tasks))))
-
-
 def due_reminders(at=None, background=True):
     """Накануне срока (после 16:00 МСК) — ученикам, у кого ДЗ не сделано. Возвращает, скольким ушло."""
     at = at or now()
@@ -249,12 +241,12 @@ def due_reminders(at=None, background=True):
                 due, _ = accounts.personal_due(conn, hw, uid)
                 if due != tomorrow:
                     continue
-                left = _unfinished(conn, hw, uid)
-                if left <= 0 and json.loads(hw["tasks"]):
+                rest = handin.reminder(conn, hw, uid)
+                if rest is None:
                     continue
                 chat = _flag(conn, uid, "remind_deadline")
                 if chat and _once(conn, uid, f"due:{hw['id']}:{due}"):
-                    _deliver(chat, f"⏰ Завтра до 23:59 срок сдачи ДЗ «{hw['title']}». Осталось заданий: {left}.\n{SITE_URL}", background)
+                    _deliver(chat, f"⏰ Завтра до 23:59 срок сдачи ДЗ «{hw['title']}». {rest}\n{SITE_URL}", background)
                     sent += 1
     return sent
 

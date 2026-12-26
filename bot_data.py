@@ -15,6 +15,7 @@ COMPLAINT = re.compile(r"не начисл|не приш|не засчит|пр�
 
 POINTS = re.compile(
     r"сколько (у меня|мне) (сейчас |всего )?балл|сколько (сейчас |всего )?баллов( у меня| я|\s*\??\s*$)|"
+    r"сколько (у меня|мне) (сейчас |всего )?бонус|сколько (сейчас |всего )?бонусов( у меня| я|\s*\??\s*$)|мои бонусы|"
     r"мой баланс|мои баллы|"
     r"мо[её]м? балл|сколько я (набрал|заработал|накопил)|баланс балл"
 )
@@ -66,6 +67,7 @@ def answer(text, user):
         place, total = _place(user)
         text = f"У тебя {user['pts']} баллов, это {place} место из {total} в классе {user['cls']}."
         if kind == "points":
+            text += f" Бонусов для «Подарочков»: {user['bonus']}."
             text += " Все начисления и покупки — в «Профиле» → «История баллов»."
         return text
 
@@ -74,19 +76,20 @@ def answer(text, user):
     items = accounts.list_homework(user["cls"], with_answers=False, user_id=user["id"])
     open_hw = []
     for h in items:
-        left = sum(1 for t in h["tasks"] if not t["solved"])
-        if left or (not h["tasks"]):
+        left = h["returned"] if h["finished"] else h["left"]
+        if left or not h["finished"]:
             open_hw.append((h["due"] or "9999-12-31", h, left))
     if not items:
         return "Для твоего класса пока нет домашних заданий."
     if not open_hw:
-        return "Все задания из домашнего задания решены — молодец! Новые появятся в разделе «Домашнее задание»."
+        return "Все домашние задания завершены — молодец! Новые появятся в разделе «Домашнее задание»."
     open_hw.sort(key=lambda x: x[0])
     lines = []
     for due, h, left in open_hw[:8]:
         when = "без срока" if due == "9999-12-31" else ("срок прошёл " + _fmt(due) if due < today else "до " + _fmt(due))
         extra = " (продлено)" if h.get("extended") else ""
-        tasks = f", осталось заданий: {left}" if h["tasks"] else ""
+        tasks = "" if not h["tasks"] else f", учитель вернул на доработку: {left}" if h["finished"] \
+            else f", осталось заданий: {left}" if left else ", все ответы готовы — нажми «Завершить»"
         lines.append(f"• «{h['title']}» — {when}{extra}{tasks}")
     more = f"\n…и ещё {len(open_hw) - 8}." if len(open_hw) > 8 else ""
     return "Твои домашние задания:\n" + "\n".join(lines) + more + "\nРешать — в разделе «Домашнее задание»."

@@ -11,6 +11,7 @@ os.environ["PHOTO_DIR"] = tempfile.mkdtemp()
 os.environ["TELEGRAM_BOT_TOKEN"] = ""
 
 import server  # noqa: E402
+from testkit import hand_in  # noqa: E402
 import bell  # noqa: E402
 import parents  # noqa: E402
 from accounts import MOSCOW  # noqa: E402
@@ -86,17 +87,15 @@ it = items(ilya)
 check("ученику — «Новый урок»", it[0]["text"].startswith("Новый урок") and it[0]["target"] == {"go": "lesson", "lesson": r["id"]}, it[0])
 
 # ---------- Ответ на проверку ----------
-ilya.post("/api/homework/submit", json={"hw_id": hw, "idx": 1, "answer": "Потому что так"})
+hand_in(ilya, hw, "0", "Потому что так")
 t = items(teacher)
 check("учителю — «Ответ на проверку» с учеником и заданием", t and "Ответ на проверку: Петров Илья, 9А — «Дроби»" in t[0]["text"], t)
 check("уведомление ведёт в работу ученика в «Проверке»",
       t[0]["target"] == {"go": "checking", "hw": hw, "student": ilya_id, "cls": "9А", "subject": "Алгебра"}, t[0])
 check("учителю физики ответ по алгебре не приходит", count(physics) == 0)
-ilya.post("/api/homework/submit", json={"hw_id": hw, "idx": 1, "answer": "Исправил"})
-check("повторные ответы не копятся: одно уведомление на задание", count(teacher) == 1)
 oleg = client("10.15.0.9")
 oleg.post("/api/register", json={"role": "student", "surname": "Сидоров", "name": "Олег", "cls": "9А", "pw": "pass123"})
-oleg.post("/api/homework/submit", json={"hw_id": hw, "idx": 1, "answer": "Мой ответ"})
+hand_in(oleg, hw, "0", "Мой ответ")
 t = items(teacher)
 check("ответили двое — одно уведомление «ждут 2 учеников» и ссылка на список класса",
       len(t) == 1 and "ждут 2 учеников, последний: Сидоров Олег" in t[0]["text"] and "student" not in t[0]["target"], t)
@@ -108,7 +107,7 @@ check("ученику — «вернули на доработку»", "верн
 ilya.post("/api/homework/submit", json={"hw_id": hw, "idx": 1, "answer": "Подробно"})
 teacher.post("/api/submissions/review", json={"student_id": ilya_id, "hw_id": hw, "idx": 1, "accept": True, "comment": ""})
 it = items(ilya)
-check("ученику — «принял ответ» и баллы", "Учитель принял ответ: «Дроби», задание 2." in it[0]["text"] and "балл" in it[0]["text"], it[0])
+check("ученику — «проверил ДЗ» и окончательные баллы", "Учитель проверил ДЗ «Дроби» и выставил окончательные баллы" in it[0]["text"] and "балл" in it[0]["text"], it[0])
 
 # ---------- Оценки ----------
 teacher.post("/api/grades", json={"kind": "hw", "item_id": hw, "student_id": ilya_id, "grade": 5})
@@ -144,7 +143,7 @@ teacher.post("/api/homework", json={"cls": "9А", "title": "Завтра", "due"
 teacher.post("/api/homework", json={"cls": "9А", "title": "Сегодня", "due": D(0), "tasks": [{"q": "4+4", "a": "8"}]})
 teacher.post("/api/homework", json={"cls": "9А", "title": "Сделано", "due": D(1), "tasks": [{"q": "5+5", "a": "10"}]})
 done = next(h["id"] for h in ilya.get("/api/homework").get_json()["homework"] if h["title"] == "Сделано")
-ilya.post("/api/homework/check", json={"hw_id": done, "idx": 0, "answer": "10"})
+hand_in(ilya, done, "10")
 texts = [x["text"] for x in items(ilya)]
 check("«Завтра срок» — для несделанного ДЗ", any(t.startswith("Завтра срок сдачи ДЗ «Завтра»") for t in texts), texts)
 check("«Сегодня до 23:59» — для ДЗ со сроком сегодня", any(t.startswith("Сегодня до 23:59 срок сдачи ДЗ «Сегодня»") for t in texts))

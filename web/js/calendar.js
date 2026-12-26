@@ -23,10 +23,11 @@ function calState(e) {
       text: `сделали ${e.done} из ${e.students}${e.pending ? ` · 📝 ждут проверки: ${e.pending}` : ''}` };
   }
   if (e.status == 'done' || e.status == 'done_late') return { cls: 'done', text: e.status == 'done_late' ? 'сделано с опозданием' : 'сделано' };
-  if (e.status == 'missed') return { cls: 'late', text: `просрочено · решено ${e.solved} из ${e.total}` };
+  if (e.status == 'missed') return { cls: 'late', text: `просрочено · не завершено, ответов: ${e.answered} из ${e.total}` };
   if (e.status == 'pending') return { cls: 'hw', text: 'ответ на проверке' };
   if (!e.total) return { cls: 'hw', text: e.day < calData.today ? 'срок прошёл' : 'без заданий на сайте' };
-  return { cls: 'hw', text: `решено ${e.solved} из ${e.total}` };
+  if (e.finished) return { cls: 'hw', text: 'вернули на доработку' };
+  return { cls: 'hw', text: `ответов: ${e.answered} из ${e.total}` };
 }
 function calEventRow(e) {
   const st = calState(e);

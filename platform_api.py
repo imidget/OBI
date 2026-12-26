@@ -18,6 +18,7 @@ import bell
 import bank
 import roster
 import gifts
+import handin
 import teacher_chat
 import ratelimit
 from accounts import AccountError, PARENT, STUDENT, TEACHER
@@ -140,6 +141,7 @@ LIST_UPLOAD = "/api/students/import/check"
 # два байта, поэтому для этих адресов размер больше. Длину самих текстов проверяют accounts, lessons и theory.
 BIG_REQUESTS = {
     "homework_submit": 128 * 1024,     # развёрнутый ответ: до 10 000 символов
+    "homework_save": 128 * 1024,       # он же, пока ДЗ не завершено
     "lessons_answer": 64 * 1024,       # развёрнутый ответ на уроке: до 5 000
     "homework_edit": 64 * 1024,        # описание ДЗ: до 5 000
     "topics_update": 256 * 1024,       # конспект: до 30 000
@@ -329,7 +331,7 @@ def homework_edit(user, hw_id):
 @bp.post("/api/homework/submit")
 @need(STUDENT)
 def homework_submit(user):
-    """Развёрнутый ответ на задание — уходит учителю на проверку."""
+    """Исправленный развёрнутый ответ, который учитель вернул, — снова уходит на проверку."""
     data = request.get_json(silent=True) or {}
     if ratelimit.hit(f"submit:{user['id']}", 20, 60):
         return error("Слишком много отправок подряд. Подождите минуту.", 429)
@@ -358,7 +360,7 @@ def submissions_review(user):
     data = request.get_json(silent=True) or {}
     try:
         awarded = accounts.review_submission(user, int(data.get("student_id", 0)), int(data.get("hw_id", 0)),
-                                             int(data.get("idx", -1)), bool(data.get("accept")), data.get("comment"))
+                                             int(data.get("idx", -1)), bool(data.get("accept")), data.get("comment"), data.get("points"))
     except (AccountError, ValueError, TypeError) as e:
         return error(str(e) if isinstance(e, AccountError) else "Неверный запрос.")
     bell.safely(bell.reviewed, int(data.get("student_id", 0)), int(data.get("hw_id", 0)), int(data.get("idx", -1)),
@@ -366,20 +368,50 @@ def submissions_review(user):
     return jsonify({"ok": True, "awarded": awarded})
 
 
+@bp.post("/api/homework/save")
+@need(STUDENT)
+def homework_save(user):
+    """Сохранить ответ на задание ДЗ. Верно или нет — не говорим: это видно только после «Завершить»."""
+    data = request.get_json(silent=True) or {}
+    if ratelimit.hit(f"hwsave:{user['id']}", 120, 60):
+        return error("Слишком много сохранений подряд. Подождите минуту.", 429)
+    try:
+        return jsonify({"ok": True, **handin.save(user, int(data.get("hw_id", 0)), int(data.get("idx", -1)),
+                                                  data.get("answer"), data.get("photos"))})
+    except (AccountError, ValueError, TypeError) as e:
+        return error(str(e) if isinstance(e, AccountError) else "Неверный запрос.")
+
+
+@bp.post("/api/homework/finish")
+@need(STUDENT)
+def homework_finish(user):
+    """«Завершить»: все ответы проверяются разом, развёрнутые уходят учителю."""
+    data = request.get_json(silent=True) or {}
+    try:
+        hw_id = int(data.get("hw_id", 0))
+        result = handin.finish(user, hw_id)
+    except (AccountError, ValueError, TypeError) as e:
+        return error(str(e) if isinstance(e, AccountError) else "Неверный запрос.")
+    if result["sent"]:
+        import reminders
+        reminders.safely(reminders.submission, user, hw_id)
+        bell.safely(bell.submission, user, hw_id)
+    return jsonify({"ok": True, **result})
+
+
 @bp.post("/api/homework/check")
 @need(STUDENT)
 def homework_check(user):
+    """Дорешать ошибку из завершённого ДЗ («Работа над ошибками», «Избранное») — по правилам «Практики», без баллов."""
     data = request.get_json(silent=True) or {}
+    if not str(data.get("answer") or "").strip():
+        return error("Введите ответ.")
     if ratelimit.hit(f"check:{user['id']}", 60, 60):  # не больше 60 проверок в минуту: защита от перебора
         return error("Слишком много попыток подряд. Подождите минуту.", 429)
     try:
-        hw_id, idx = int(data.get("hw_id", 0)), int(data.get("idx", -1))
-        result = accounts.check_answer(user, hw_id, idx, data.get("answer"))
+        return jsonify({"ok": True, **handin.retry(user, int(data.get("hw_id", 0)), int(data.get("idx", -1)), data.get("answer"))})
     except (AccountError, ValueError, TypeError) as e:
         return error(str(e) if isinstance(e, AccountError) else "Неверный запрос.")
-    if not result["correct"]:
-        activity.log_attempt(user["id"], "hw", idx, data.get("answer"), False, hw_id)  # для «Работы над ошибками»
-    return jsonify({"ok": True, **result})
 
 
 # ---------- Рейтинг, классы, ученики ----------
@@ -512,24 +544,25 @@ def progress(user):
 @bp.get("/api/bank")
 @need()
 def bank_list(user):
-    """Учителю — с ответами (чтобы выдавать ДЗ), ученику — только условия."""
-    return jsonify({"ok": True, "bank": bank.public_bank(with_answers=user["role"] == TEACHER)})
+    """Учителю — с ответами (чтобы выдавать ДЗ), ученику — только условия. tries — что уже видно по начатым задачам."""
+    return jsonify({"ok": True, "bank": bank.public_bank(with_answers=user["role"] == TEACHER),
+                    "tries": activity.practice_states(user["id"])})
 
 
 @bp.post("/api/practice/check")
 @need()
 def practice_check(user):
     data = request.get_json(silent=True) or {}
+    if not str(data.get("answer") or "").strip():
+        return error("Введите ответ.")
     if ratelimit.hit(f"practice:{user['id']}", 60, 60):
         return error("Слишком много попыток подряд. Подождите минуту.", 429)
     try:
-        result = bank.check_practice(int(data.get("idx", -1)), data.get("answer"))
+        result = activity.practice(user["id"], int(data.get("idx", -1)), data.get("answer"))
     except (ValueError, TypeError):
         result = None
     if result is None:
         return error("Задание не найдено.")
-    if user["role"] == STUDENT:
-        activity.log_attempt(user["id"], "practice", int(data.get("idx")), data.get("answer"), result["correct"])
     return jsonify({"ok": True, **result})
 
 
@@ -621,7 +654,7 @@ def notify_class_teachers(student_row, text):
 @bp.get("/api/gifts")
 @need(STUDENT)
 def gifts_list(user):
-    return jsonify({"ok": True, "pts": user["pts"], "items": gifts.catalog(user), "emojis": gifts.EMOJIS,
+    return jsonify({"ok": True, "bonus": user["bonus"], "items": gifts.catalog(user), "emojis": gifts.EMOJIS,
                     "extendable": gifts.extendable_homework(user), "extension_days": gifts.EXTENSION_DAYS})
 
 
@@ -701,7 +734,7 @@ def points_history(user):
 def points_adjust(user, student_id):
     data = request.get_json(silent=True) or {}
     try:
-        gifts.adjust_points(user, student_id, data.get("delta"), data.get("reason"))
+        gifts.adjust_points(user, student_id, data.get("delta") or 0, data.get("bonus") or 0, data.get("reason"))
     except AccountError as e:
         return error(str(e))
     return jsonify({"ok": True})
@@ -865,6 +898,21 @@ def lessons_answer(user, lesson_id):
                                                      data.get("choice"), data.get("answer"))})
     except (AccountError, ValueError, TypeError) as e:
         return error(str(e) if isinstance(e, AccountError) else "Неверный запрос.")
+
+
+@bp.post("/api/lessons/<int:lesson_id>/review")
+@need(TEACHER)
+def lessons_review(user, lesson_id):
+    """Баллы за развёрнутый ответ на уроке."""
+    import lessons
+    data = request.get_json(silent=True) or {}
+    try:
+        student_id, idx = int(data.get("student_id", 0)), int(data.get("idx", -1))
+        result = lessons.review_text(user, student_id, lesson_id, idx, data.get("points"))
+    except (AccountError, ValueError, TypeError) as e:
+        return error(str(e) if isinstance(e, AccountError) else "Неверный запрос.")
+    bell.safely(bell.lesson_reviewed, student_id, lesson_id, idx, result["pts"], result["max"])
+    return jsonify({"ok": True, **result})
 
 
 @bp.get("/api/lessons/<int:lesson_id>/progress")

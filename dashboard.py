@@ -30,14 +30,14 @@ def student(user):
     deadlines = []
     for h in accounts.list_homework(cls, with_answers=False, user_id=uid):
         total = len(h["tasks"])
-        solved = sum(1 for t in h["tasks"] if t["solved"])
-        if total and solved == total:
-            continue  # всё решено — в дедлайнах не нужно
+        if total and h["finished"] and not h["returned"]:
+            continue  # завершено — в дедлайнах не нужно
+        solved = total - (h["returned"] if h["finished"] else h["left"])  # на сколько заданий ответил
         deadlines.append({"id": h["id"], "title": h["title"], "subject": h["subject"], "due": h["due"], "days_left": _days_left(h["due"]),
-                          "solved": solved, "total": total, "extended": h["extended"]})
+                          "solved": solved, "total": total, "returned": h["returned"], "extended": h["extended"]})
     deadlines.sort(key=lambda d: (d["due"] is None, d["due"] or ""))
 
-    events = [{"kind": "points", "delta": e["delta"], "text": e["reason"], "at": e["created"]}
+    events = [{"kind": "points", "delta": e["delta"], "bonus": e["bonus"], "text": e["reason"], "at": e["created"]}
               for e in gifts.history(uid, limit=6)]
     with connect() as conn:
         rows = conn.execute(
@@ -50,9 +50,10 @@ def student(user):
                        "at": r["created"], "unread": not r["read"]})
     events.sort(key=lambda e: e["at"], reverse=True)
 
+    fresh = accounts.get_user(uid)
     return {
         "role": "student",
-        "pts": accounts.get_user(uid)["pts"], "place": place, "class_size": len(ranking), "cls": cls,
+        "pts": fresh["pts"], "bonus": fresh["bonus"], "place": place, "class_size": len(ranking), "cls": cls,
         "deadlines": deadlines[:6], "deadlines_total": len(deadlines),
         "left_tasks": sum(d["total"] - d["solved"] for d in deadlines),
         "events": events[:6],

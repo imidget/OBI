@@ -89,7 +89,7 @@ def delete_user(user_id):
     """Удаляет аккаунт и всё, что принадлежит только ему."""
     with connect() as conn:
         for table, column in (("solved", "user_id"), ("points_log", "user_id"), ("extensions", "user_id"),
-                              ("purchases", "user_id"), ("attempts", "user_id"), ("favorites", "user_id"), ("lesson_answers", "user_id"), ("submissions", "user_id"), ("user_settings", "user_id"), ("tg_links", "user_id"), ("sent_notes", "user_id"),
+                              ("purchases", "user_id"), ("attempts", "user_id"), ("favorites", "user_id"), ("lesson_answers", "user_id"), ("submissions", "user_id"), ("hw_answers", "user_id"), ("hw_finished", "user_id"), ("user_settings", "user_id"), ("tg_links", "user_id"), ("sent_notes", "user_id"),
                               ("teacher_classes", "teacher_id"), ("class_requests", "teacher_id"), ("messages", "student_id"),
                               ("parent_links", "parent_id"), ("parent_links", "student_id"), ("parent_codes", "student_id"), ("grades", "student_id"), ("grade_scales", "teacher_id"), ("notifications", "user_id"),
                               ("messages", "teacher_id")):

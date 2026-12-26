@@ -15,6 +15,7 @@ from datetime import datetime  # noqa: E402
 
 import accounts  # noqa: E402
 import server  # noqa: E402
+from testkit import hand_in, save  # noqa: E402
 from tickets import list_tickets  # noqa: E402
 
 server.accounts.check_class_code = lambda cls, code: None  # код класса проверяет test_roster.py
@@ -103,13 +104,13 @@ check("ответов и решений у ученика нет", "40" not in s
 hw_id = hw[0]["id"]
 
 # 6. Проверка ответа и баллы — на сервере
-r = student.post("/api/homework/check", json={"hw_id": hw_id, "idx": 0, "answer": "41"}).get_json()
-check("неверный ответ — подсказка без ответа", r["correct"] is False and "40" not in str(r), r)
-r = student.post("/api/homework/check", json={"hw_id": hw_id, "idx": 0, "answer": "40"}).get_json()
-check("верный ответ — +10 баллов", r["correct"] and r["awarded"] == 10 and r["pts"] == 10, r)
-r = student.post("/api/homework/check", json={"hw_id": hw_id, "idx": 0, "answer": "40"}).get_json()
-check("повторно баллы не начисляются", r["already"] and r["awarded"] == 0 and r["pts"] == 10, r)
-check("баллы видны в профиле", student.get("/api/me").get_json()["user"]["pts"] == 10)
+r = save(student, hw_id, 0, "41")
+check("ответ сохранён, верно ли — не сказано", r["ok"] and "correct" not in r and "40" not in str(r), r)
+r = hand_in(student, hw_id, "40", "31")
+check("завершил: 1 из 2 верно — +3 балла из 6", r["done"] == 1 and r["awarded"] == 3 and r["max"] == 6, r)
+r = student.post("/api/homework/finish", json={"hw_id": hw_id})
+check("повторно баллы не начисляются", r.status_code == 400 and student.get("/api/me").get_json()["user"]["pts"] == 3, r.get_json())
+check("баллы видны в профиле", student.get("/api/me").get_json()["user"]["pts"] == 3)
 hw = student.get("/api/homework").get_json()["homework"]
 check("решённое задание отмечено", hw[0]["tasks"][0]["solved"] and not hw[0]["tasks"][1]["solved"], hw)
 
@@ -117,15 +118,15 @@ check("решённое задание отмечено", hw[0]["tasks"][0]["sol
 teacher.post("/api/classes", json={"cls": "11Б"})
 teacher.post("/api/homework", json={"cls": "11Б", "title": "Для 11Б", "text": "x"})
 hw_11b = teacher.get("/api/homework?cls=11Б").get_json()["homework"][0]["id"]
-r = student.post("/api/homework/check", json={"hw_id": hw_11b, "idx": 0, "answer": "1"})
+r = student.post("/api/homework/save", json={"hw_id": hw_11b, "idx": 0, "answer": "1"})
 check("задание чужого класса недоступно", r.status_code == 400, r.get_json())
 
 # 8. Сроки и баллы
 from zoneinfo import ZoneInfo  # noqa: E402
 msk = ZoneInfo("Europe/Moscow")
-check("сдал в срок → 10", accounts.points_for("2026-12-22", datetime(2026, 12, 22, 23, 0, tzinfo=msk)) == 10)
-check("опоздал на 12 часов → 5", accounts.points_for("2026-12-22", datetime(2026, 12, 23, 12, 0, tzinfo=msk)) == 5)
-check("опоздал больше чем на 24 часа → 0", accounts.points_for("2026-12-22", datetime(2026, 12, 24, 1, 0, tzinfo=msk)) == 0)
+check("сдал в срок → 3 из 3, 50 из 50", accounts.points_for(50, "2026-12-22", datetime(2026, 12, 22, 23, 0, tzinfo=msk)) == 50 and accounts.points_for(3, "2026-12-22", datetime(2026, 12, 22, 23, 0, tzinfo=msk)) == 3)
+check("опоздал на 12 часов → половина, 2 из 3", accounts.points_for(3, "2026-12-22", datetime(2026, 12, 23, 12, 0, tzinfo=msk)) == 2)
+check("опоздал больше чем на 24 часа → 0", accounts.points_for(3, "2026-12-22", datetime(2026, 12, 24, 1, 0, tzinfo=msk)) == 0)
 
 # 9. Рейтинг и прогресс
 rt = student.get("/api/rating?cls=11Б").get_json()
@@ -160,7 +161,7 @@ check("учитель получает банк с ответами", all("a" in
 r = student.post("/api/practice/check", json={"idx": 0, "answer": "15"}).get_json()
 check("практика: верный ответ проверяет сервер", r["correct"] is True, r)
 r = student.post("/api/practice/check", json={"idx": 0, "answer": "16"}).get_json()
-check("практика: неверный — подсказка без ответа", r["correct"] is False and "15" not in str(r), r)
+check("практика: неверный — без ответа, решения и подсказки", r["correct"] is False and "15" not in str(r) and "hint" not in r, r)
 check("без входа банк закрыт", new_client("10.1.0.99").get("/api/bank").status_code == 401)
 
 # 13. Пароли: сброс учителем, обязательная смена, смена в профиле
@@ -261,7 +262,7 @@ check("а ДЗ класса осталось", len(teacher.get("/api/homework?cl
 import io  # noqa: E402
 from PIL import Image  # noqa: E402
 check("ученик не может начислить себе баллы", student.post(f"/api/students/{ilya_id}/points", json={"delta": 500, "reason": "хочу"}).status_code == 403)
-r = teacher.post(f"/api/students/{ilya_id}/points", json={"delta": 300, "reason": "Олимпиада"})
+r = teacher.post(f"/api/students/{ilya_id}/points", json={"delta": 300, "bonus": 300, "reason": "Олимпиада"})
 check("учитель начисляет баллы с причиной", r.get_json()["ok"], r.get_json())
 check("без причины нельзя", teacher.post(f"/api/students/{ilya_id}/points", json={"delta": 5, "reason": ""}).status_code == 400)
 check("нельзя увести баллы в минус", teacher.post(f"/api/students/{ilya_id}/points", json={"delta": -9999, "reason": "x"}).status_code == 400)
@@ -269,9 +270,9 @@ h = student.get("/api/points/history").get_json()["history"]
 check("история: начисление учителем с причиной", h[0]["delta"] == 300 and "Олимпиада" in h[0]["reason"] and "Мария" in h[0]["reason"], h[:2])
 check("история: баллы за ДЗ тоже там", any("Проценты" in x["reason"] for x in h), h)
 g = student.get("/api/gifts").get_json()
-check("каталог подарков", [i["code"] for i in g["items"]][:4] == ["smile", "photo", "extension", "course"] and g["pts"] == 310, g["pts"])
+check("каталог подарков", [i["code"] for i in g["items"]][:4] == ["smile", "photo", "extension", "course"] and g["bonus"] == 303, g["bonus"])
 r = student.post("/api/gifts/buy", json={"code": "smile", "emoji": "🦊"}).get_json()
-check("купил смайлик", r["ok"] and r["user"]["emoji"] == "🦊" and r["user"]["pts"] == 280, r)
+check("купил смайлик", r["ok"] and r["user"]["emoji"] == "🦊" and r["user"]["bonus"] == 273 and r["user"]["pts"] == 303, r)
 check("второй раз смайлик не покупается", student.post("/api/gifts/buy", json={"code": "smile"}).status_code == 400)
 check("смайлик можно сменить бесплатно", student.post("/api/profile/emoji", json={"emoji": "🚀"}).get_json()["ok"])
 check("смайлик виден в рейтинге", student.get("/api/rating").get_json()["rating"][0]["emoji"] == "🚀")
@@ -290,7 +291,9 @@ img = student.get(f"/api/photo/{ilya_id}")
 check("фото уменьшено до 256×256 и пересохранено в JPEG", img.status_code == 200 and Image.open(io.BytesIO(img.data)).size == (256, 256) and img.data[:2] == b"\xff\xd8")
 check("одноклассница видит фото", phone.get(f"/api/photo/{ilya_id}").status_code == 200)
 check("чужой учитель не видит фото", li.get(f"/api/photo/{ilya_id}").status_code == 404)
-# продление
+# продление (завершённое ДЗ продлевать незачем — выдаём новое)
+teacher.post("/api/homework", json={"cls": "10А", "title": "Проценты-2", "due": "2099-12-31", "tasks": [{"q": "1", "a": "1"}]})
+hw_id = student.get("/api/homework").get_json()["homework"][0]["id"]
 ext = student.get("/api/gifts").get_json()["extendable"]
 check("ДЗ со сроком можно продлить", [x["id"] for x in ext] == [hw_id], ext)
 r = student.post("/api/gifts/buy", json={"code": "extension", "hw_id": hw_id}).get_json()
@@ -311,9 +314,10 @@ m = teacher.get(f"/api/messages?student={ilya_id}").get_json()["messages"]
 check("учитель получил сообщение о покупке", "+1 к оценке" in m[-1]["text"], m[-1])
 p = teacher.get("/api/bonuses?cls=10А").get_json()["purchases"]
 check("учитель видит покупки класса", p[0]["title"] == "+1 к оценке за четверть" and p[0]["surname"] == "Петров", p[:1])
-pts_now = student.get("/api/me").get_json()["user"]["pts"]
-check("баллы списаны верно: 310 − 30 − 50 − 80 − 20 = 130", pts_now == 130, pts_now)
-check("баланс сходится с историей", sum(x["delta"] for x in student.get("/api/points/history").get_json()["history"]) == pts_now)
+pts_now = student.get("/api/me").get_json()["user"]["bonus"]
+check("баллы (рейтинг) от покупок не меняются", student.get("/api/me").get_json()["user"]["pts"] == 303)
+check("бонусы списаны верно: 303 − 30 − 50 − 80 − 20 = 123", pts_now == 123, pts_now)
+check("баланс сходится с историей", [sum(x[k] for x in student.get("/api/points/history").get_json()["history"]) for k in ("delta", "bonus")] == [303, pts_now])
 r = student.post("/api/gifts/buy", json={"code": "course"})
 check("на курс (150) баллов не хватает", r.status_code == 400 and "Не хватает" in r.get_json()["error"], r.get_json())
 # продление учителем
@@ -331,7 +335,7 @@ check("41-го ученика в класс не записать", r.status_cod
 
 # 17. Бот знает данные ученика и передаёт вопросы учителям класса в чат
 r = student.post("/api/chat", json={"message": "сколько у меня баллов?", "session_id": "s-17"}).get_json()
-check("бот называет настоящие баллы и место", "130 баллов" in r["reply"] and "место" in r["reply"], r["reply"])
+check("бот называет настоящие баллы и место", "303 балл" in r["reply"] and "Подарочков»: 123" in r["reply"] and "место" in r["reply"], r["reply"])
 r = student.post("/api/chat", json={"message": "какие у меня дз?", "session_id": "s-17"}).get_json()
 check("бот перечисляет ДЗ с личным сроком", "Проценты" in r["reply"] and "02.01.2100" in r["reply"] and "продлено" in r["reply"], r["reply"])
 r = new_client("10.1.0.80").post("/api/chat", json={"message": "сколько у меня баллов?", "session_id": "s-18"}).get_json()
@@ -350,7 +354,7 @@ r = lonely.post("/api/chat", json={"message": "продлите мне дедл�
 check("у класса нет учителя — обращение в панель", len(list_tickets(1000)) == before + 1 and r["handed_off"], r)
 
 # 18. Работа над ошибками, мотивация, избранное
-student.post("/api/homework/check", json={"hw_id": hw_id, "idx": 1, "answer": "31"})
+hw_id = next(h["id"] for h in student.get("/api/homework").get_json()["homework"] if h["title"] == "Проценты")
 rv = student.get("/api/review").get_json()["items"]
 check("ошибка в ДЗ попала в «Работу над ошибками»", any(x["kind"] == "hw" and x["idx"] == 1 and x["last_answer"] == "31" for x in rv), rv)
 student.post("/api/homework/check", json={"hw_id": hw_id, "idx": 1, "answer": "30"})

@@ -13,6 +13,7 @@ os.environ["IMAGE_DIR"] = tempfile.mkdtemp()
 from PIL import Image  # noqa: E402
 
 import server  # noqa: E402
+from testkit import save  # noqa: E402
 import images  # noqa: E402
 
 server.accounts.check_class_code = lambda cls, code: None  # код класса проверяет test_roster.py
@@ -97,14 +98,16 @@ p1 = upload(ilya, picture()).get_json()["name"]
 p2 = upload(ilya, picture()).get_json()["name"]
 anya_photo = upload(anya, picture()).get_json()["name"]
 check("чужое фото к своему ответу прикрепить нельзя",
-      ilya.post("/api/homework/submit", json={"hw_id": hw["id"], "idx": 1, "answer": "", "photos": [anya_photo]}).status_code == 400)
+      ilya.post("/api/homework/save", json={"hw_id": hw["id"], "idx": 1, "answer": "", "photos": [anya_photo]}).status_code == 400)
 check("картинку учителя вместо фото решения — нельзя",
-      ilya.post("/api/homework/submit", json={"hw_id": hw["id"], "idx": 1, "photos": [png]}).status_code == 400)
+      ilya.post("/api/homework/save", json={"hw_id": hw["id"], "idx": 1, "photos": [png]}).status_code == 400)
 check("больше трёх фото — нельзя",
-      ilya.post("/api/homework/submit", json={"hw_id": hw["id"], "idx": 1, "photos": [p1, p2, p1 + "x", "a", "b"]}).status_code == 400)
-check("ни текста, ни фото — понятная ошибка", "фото" in ilya.post("/api/homework/submit", json={"hw_id": hw["id"], "idx": 1, "answer": " "}).get_json()["error"])
-r = ilya.post("/api/homework/submit", json={"hw_id": hw["id"], "idx": 1, "answer": "", "photos": [p1, p2]}).get_json()
-check("ответ только фото — принят на проверку", r["ok"], r)
+      ilya.post("/api/homework/save", json={"hw_id": hw["id"], "idx": 1, "photos": [p1, p2, p1 + "x", "a", "b"]}).status_code == 400)
+r = save(ilya, hw["id"], 1, "", photos=[p1, p2])
+check("ответ только фото — сохранён", r["ok"], r)
+save(ilya, hw["id"], 0, "0")
+r = ilya.post("/api/homework/finish", json={"hw_id": hw["id"]}).get_json()
+check("после «Завершить» фото ушли на проверку", r["ok"] and r["sent"] == 1, r)
 t = ilya.get("/api/homework").get_json()["homework"][0]["tasks"][1]
 check("ученик видит свои фото у ответа", t["photos"] == [p1, p2] and t["status"] == "pending", t)
 sub = teacher.get("/api/submissions?cls=10А").get_json()["items"][0]

@@ -10,6 +10,7 @@ os.environ.update(DB_FILE=os.path.join(TMP, "test.db"), TEACHER_INVITE_CODE="cod
                   BACKUP_DIR=os.path.join(TMP, "backups"), BACKUP_AUTO="0")
 
 import server  # noqa: E402
+from testkit import hand_in  # noqa: E402
 import backup  # noqa: E402
 import journal  # noqa: E402
 import parents  # noqa: E402
@@ -56,7 +57,7 @@ t1.post("/api/homework", json={"cls": "9А", "title": "Дроби", "tasks": [{"
 t1.post("/api/lessons", json={"cls": "9А", "title": "Проценты", "questions": [{"type": "number", "q": "1", "a": "1"}]})
 t1.post("/api/topics", json={"cls": "9А", "title": "Степени"})
 hw = ilya.get("/api/homework").get_json()["homework"][0]["id"]
-ilya.post("/api/homework/check", json={"hw_id": hw, "idx": 0, "answer": "2"})
+hand_in(ilya, hw, "2")
 code = parents.new_code({"id": ilya_id})["code"]
 mom.post("/api/register", json={"role": "parent", "surname": "Петрова", "name": "Ольга", "pw": "mama-pass-1", "code": code})
 
@@ -88,7 +89,7 @@ check("со старым классом — нет", login_student("Петров
 check("Олег теперь в 11А", login_student("Сидоров", "Олег", "11А") == 200)
 check("выпускница войти не может", login_student("Орлова", "Маша", "11А") != 200)
 me = ilya.get("/api/me").get_json()["user"]
-check("баллы ученика сохранились, класс новый", me["pts"] == 10 and me["cls"] == "10А", me)
+check("баллы ученика сохранились, класс новый", me["pts"] == 3 and me["cls"] == "10А", me)
 check("старые ДЗ ученику не видны (ушли в архив)", ilya.get("/api/homework").get_json()["homework"] == [])
 check("старые уроки не видны", ilya.get("/api/lessons").get_json()["lessons"] == [])
 new9 = client("10.14.0.60")

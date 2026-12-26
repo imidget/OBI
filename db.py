@@ -10,6 +10,7 @@ SQLite встроен в Python, ничего устанавливать не н
 Журнал событий остаётся отдельным файлом journal.jsonl: у него своя хэш-цепочка.
 """
 
+import json
 import os
 import sqlite3
 from contextlib import contextmanager
@@ -97,7 +98,7 @@ CREATE TABLE IF NOT EXISTS solved (
     PRIMARY KEY (user_id, hw_id, idx)
 );
 
--- история баллов: каждое начисление и списание с причиной
+-- история баллов и бонусов: каждое начисление и списание с причиной (delta — баллы, столбец bonus — бонусы; см. wallet.py)
 CREATE TABLE IF NOT EXISTS points_log (
     id      INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL,
@@ -107,7 +108,7 @@ CREATE TABLE IF NOT EXISTS points_log (
 );
 CREATE INDEX IF NOT EXISTS points_log_user ON points_log(user_id, id);
 
--- личный срок сдачи ДЗ: куплен за баллы или выдан учителем как исключение
+-- личный срок сдачи ДЗ: куплен за бонусы или выдан учителем как исключение
 CREATE TABLE IF NOT EXISTS extensions (
     hw_id   INTEGER NOT NULL,
     user_id INTEGER NOT NULL,
@@ -161,6 +162,25 @@ CREATE TABLE IF NOT EXISTS favorites (
     idx     INTEGER NOT NULL,
     created TEXT NOT NULL,
     PRIMARY KEY (user_id, kind, hw_id, idx)
+);
+
+-- ответы на задания ДЗ до и после кнопки «Завершить» (верно ли — ученик узнаёт только после неё) — см. handin.py
+CREATE TABLE IF NOT EXISTS hw_answers (
+    user_id INTEGER NOT NULL,
+    hw_id   INTEGER NOT NULL,
+    idx     INTEGER NOT NULL,
+    answer  TEXT NOT NULL,
+    photos  TEXT,                     -- фото к развёрнутому ответу (JSON-список имён)
+    at      TEXT NOT NULL,
+    PRIMARY KEY (user_id, hw_id, idx)
+);
+
+-- кто и когда завершил ДЗ
+CREATE TABLE IF NOT EXISTS hw_finished (
+    user_id INTEGER NOT NULL,
+    hw_id   INTEGER NOT NULL,
+    at      TEXT NOT NULL,
+    PRIMARY KEY (user_id, hw_id)
 );
 
 -- развёрнутые ответы на задания ДЗ, которые проверяет учитель
@@ -278,7 +298,7 @@ CREATE TABLE IF NOT EXISTS sent_notes (
     PRIMARY KEY (user_id, kind)
 );
 
--- ответы на вопросы урока: в зачёт идёт первый ответ
+-- ответы на задания урока: последний ответ ученика и число ошибок
 CREATE TABLE IF NOT EXISTS lesson_answers (
     user_id   INTEGER NOT NULL,
     lesson_id INTEGER NOT NULL,
@@ -286,7 +306,8 @@ CREATE TABLE IF NOT EXISTS lesson_answers (
     choice    INTEGER NOT NULL,
     correct   INTEGER NOT NULL,         -- для развёрнутого ответа всегда 0: его смотрит учитель
     at        TEXT NOT NULL,
-    answer    TEXT,                     -- ответ числом или развёрнутый
+    answer    TEXT,                     -- последний ответ: число или развёрнутый
+    mistakes  INTEGER,                  -- сколько раз ошибся; пусто — ответ по старому правилу «засчитан первый»
     PRIMARY KEY (user_id, lesson_id, idx)
 );
 
@@ -364,6 +385,7 @@ def _upgrade(conn):
             "INSERT INTO points_log (user_id, delta, reason, created) "
             "SELECT s.user_id, s.pts, 'Домашнее задание «' || h.title || '», задание ' || (s.idx + 1), s.at "
             "FROM solved s JOIN homework h ON h.id = s.hw_id WHERE s.pts > 0")
+    _upgrade_bonus(conn)
     _upgrade_messages(conn)
     hw_columns = {row[1] for row in conn.execute("PRAGMA table_info(homework)")}
     if "link" not in hw_columns:  # ссылка на материал к заданию
@@ -384,8 +406,54 @@ def _upgrade(conn):
     la_columns = {row[1] for row in conn.execute("PRAGMA table_info(lesson_answers)")}
     if "answer" not in la_columns:  # текст ответа: число или развёрнутый ответ
         conn.execute("ALTER TABLE lesson_answers ADD COLUMN answer TEXT")
+    if "pts" not in la_columns:  # баллы учителя за развёрнутый ответ на уроке (пусто — ещё не проверен)
+        conn.execute("ALTER TABLE lesson_answers ADD COLUMN pts INTEGER")
+    if "pts" not in sub_columns:  # баллы учителя за развёрнутый ответ в ДЗ
+        conn.execute("ALTER TABLE submissions ADD COLUMN pts INTEGER")
+    if "max_pts" not in {row[1] for row in conn.execute("PRAGMA table_info(solved)")}:  # сколько стоило задание
+        conn.execute("ALTER TABLE solved ADD COLUMN max_pts INTEGER")
+    if "mistakes" not in la_columns:  # в уроке теперь можно ошибаться: считаем ошибки
+        conn.execute("ALTER TABLE lesson_answers ADD COLUMN mistakes INTEGER")
+    _upgrade_finished(conn)
     if "pw_ver" not in user_columns:  # растёт при каждой смене пароля: старые входы перестают действовать
         conn.execute("ALTER TABLE users ADD COLUMN pw_ver INTEGER NOT NULL DEFAULT 0")
+
+
+def _upgrade_bonus(conn):
+    """Раньше счёт был один. Теперь баллы (рейтинг, не тратятся) и бонусы («Подарочки») — отдельно.
+    Бонусов — сколько баллов оставалось; потраченное на подарки возвращается в баллы, раз они больше не тратятся."""
+    if "bonus" in {row[1] for row in conn.execute("PRAGMA table_info(users)")}:
+        return
+    conn.execute("BEGIN IMMEDIATE")  # всё или ничего: иначе баланс и история разойдутся
+    try:
+        conn.execute("ALTER TABLE users ADD COLUMN bonus INTEGER NOT NULL DEFAULT 0")
+        conn.execute("ALTER TABLE points_log ADD COLUMN bonus INTEGER NOT NULL DEFAULT 0")
+        conn.execute("UPDATE users SET bonus = pts")
+        conn.execute("UPDATE points_log SET bonus = delta")
+        conn.execute("UPDATE users SET pts = pts + COALESCE((SELECT -SUM(l.delta) FROM points_log l "
+                     "WHERE l.user_id = users.id AND l.delta < 0 AND l.reason LIKE 'Покупка: %'), 0)")
+        conn.execute("UPDATE points_log SET delta = 0 WHERE delta < 0 AND reason LIKE 'Покупка: %'")
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+
+
+def _upgrade_finished(conn):
+    """Кнопка «Завершить» появилась позже самих ДЗ: где ученик уже ответил на всё, ДЗ считаем завершённым."""
+    if conn.execute("SELECT 1 FROM settings WHERE key = 'hw_finished_ready'").fetchone():
+        return
+    given = {}
+    for table in ("solved", "submissions"):
+        when = "at" if table == "solved" else "submitted_at"
+        for r in conn.execute(f"SELECT user_id, hw_id, idx, {when} FROM {table}"):
+            item = given.setdefault((r[0], r[1]), {})
+            item[r[2]] = max(item.get(r[2], ""), r[3])
+    totals = {r[0]: len(json.loads(r[1])) for r in conn.execute("SELECT id, tasks FROM homework")}
+    for (user_id, hw_id), done in given.items():
+        if totals.get(hw_id) and len(done) >= totals[hw_id]:
+            conn.execute("INSERT OR IGNORE INTO hw_finished VALUES (?, ?, ?)", (user_id, hw_id, max(done.values())))
+    conn.execute("INSERT OR IGNORE INTO settings VALUES ('hw_finished_ready', '1')")
 
 
 def _upgrade_messages(conn):

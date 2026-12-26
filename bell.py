@@ -69,7 +69,7 @@ def safely(fn, *args, **kwargs):
 
 def _deadlines(conn, user):
     """Ученику: «срок завтра / сегодня», если ДЗ не сделано. Добавляется один раз на каждый срок."""
-    import reminders
+    import handin
     today = datetime.now(MOSCOW).date()
     rows = conn.execute("SELECT * FROM homework WHERE cls = ? AND (student_id IS NULL OR student_id = ?)",
                         (user["cls"], user["id"])).fetchall()
@@ -84,15 +84,14 @@ def _deadlines(conn, user):
         if days not in (0, 1):
             continue
         tasks = json.loads(hw["tasks"])
-        left = reminders._unfinished(conn, hw, user["id"])
-        if tasks and left <= 0:
+        rest = handin.reminder(conn, hw, user["id"])
+        if rest is None:
             continue
         if not tasks:  # ДЗ без заданий («прочитать параграф») — напоминаем только накануне
             if days == 0:
                 continue
         when = "Сегодня до 23:59" if days == 0 else "Завтра"
-        rest = f" Осталось заданий: {left}." if tasks else ""
-        add(user["id"], "⏰", f"{when} срок сдачи ДЗ «{hw['title']}».{rest}",
+        add(user["id"], "⏰", f"{when} срок сдачи ДЗ «{hw['title']}». {rest}".strip(),
             {"go": "homework", "hw": hw["id"]}, once=f"due:{hw['id']}:{due}:{days}", conn=conn)
 
 
@@ -171,17 +170,38 @@ def new_lesson(lesson_id):
                    {"go": "lesson", "lesson": ls["id"]}, once=f"lesson:{ls['id']}", conn=conn)
 
 
+def _points(n):
+    word = "баллов" if n % 100 in (11, 12, 13, 14) or n % 10 in (0, 5, 6, 7, 8, 9) else "балл" if n % 10 == 1 else "балла"
+    return f"{n} {word}"
+
+
 def reviewed(student_id, hw_id, idx, accepted, awarded=0):
+    """Ученику: ответ принят или возвращён. Когда учитель проверил последний ответ — окончательный результат за всё ДЗ."""
+    import handin
+    if accepted:
+        final = handin.final_result(student_id, hw_id)
+        if final:
+            return add(student_id, "🏁", f"Учитель проверил ДЗ «{final['title']}» и выставил окончательные баллы: "
+                       f"{_points(final['score'])} из {final['max']}.",
+                       {"go": "homework", "hw": hw_id}, group=f"hwrev:{hw_id}")
     with connect() as conn:
         hw = conn.execute("SELECT title FROM homework WHERE id = ?", (hw_id,)).fetchone()
         if hw is None:
             return 0
         if accepted:
-            pts = f" +{awarded} балл." if awarded == 1 else f" +{awarded} баллов." if awarded else ""
-            return add(student_id, "✅", f"Учитель принял ответ: «{hw['title']}», задание {idx + 1}.{pts}",
-                       {"go": "homework", "hw": hw_id}, conn=conn)
+            pts = f" +{_points(awarded)} и столько же бонусов." if awarded else " Баллов: 0."
+            return add(student_id, "✅", f"Учитель проверил ответ: «{hw['title']}», задание {idx + 1}.{pts}",
+                       {"go": "homework", "hw": hw_id}, group=f"hwrev:{hw_id}", conn=conn)
         return add(student_id, "↩️", f"Ответ вернули на доработку: «{hw['title']}», задание {idx + 1}. Посмотрите комментарий учителя.",
                    {"go": "homework", "hw": hw_id}, conn=conn)
+
+
+def lesson_reviewed(student_id, lesson_id, idx, points, limit):
+    """Ученику: учитель поставил баллы за развёрнутый ответ на уроке (исправил — заменяется непрочитанное)."""
+    with connect() as conn:
+        row = conn.execute("SELECT title FROM lessons WHERE id = ?", (lesson_id,)).fetchone()
+        return add(student_id, "✅", f"Учитель проверил ответ: урок «{row['title']}», задание {idx + 1} — {_points(points)} из {limit}.",
+                   {"go": "lesson", "lesson": lesson_id}, group=f"lrev:{lesson_id}:{idx}", conn=conn) if row else 0
 
 
 def graded(kind, item_id, student_id, grade):

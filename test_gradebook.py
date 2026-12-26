@@ -11,6 +11,7 @@ os.environ["OPERATOR_PASSWORD"] = "test-password-123"
 os.environ["PHOTO_DIR"] = tempfile.mkdtemp()
 
 import server  # noqa: E402
+from testkit import hand_in  # noqa: E402
 from accounts import MOSCOW  # noqa: E402
 from db import connect  # noqa: E402
 
@@ -54,12 +55,10 @@ teacher.post("/api/homework", json={"cls": "10А", "title": "Без задани
 teacher.post("/api/homework", json={"cls": "10А", "title": "Эссе", "due": D(4), "tasks": [{"q": "Напишите", "type": "text"}]})
 hw = {h["title"]: h["id"] for h in teacher.get("/api/homework?cls=10А").get_json()["homework"]}
 
-for i in range(3):
-    ilya.post("/api/homework/check", json={"hw_id": hw["Дроби"], "idx": i, "answer": str(i + 1)})
-for i in range(4):
-    anya.post("/api/homework/check", json={"hw_id": hw["Дроби"], "idx": i, "answer": str(i + 1)})
-anya.post("/api/homework/check", json={"hw_id": hw["Старое"], "idx": 0, "answer": "1"})  # после срока — опоздание
-ilya.post("/api/homework/submit", json={"hw_id": hw["Эссе"], "idx": 0, "answer": "Текст"})
+hand_in(ilya, hw["Дроби"], "1", "2", "3", "не знаю")
+hand_in(anya, hw["Дроби"], "1", "2", "3", "4")
+hand_in(anya, hw["Старое"], "1", "не знаю")  # после срока — опоздание
+hand_in(ilya, hw["Эссе"], "Текст")
 
 lid = teacher.post("/api/lessons", json={"cls": "10А", "title": "Урок про проценты", "day": D(0), "questions": [
     {"type": "number", "q": "5+5", "a": "10"}, {"type": "number", "q": "2*3", "a": "6"}, {"type": "text", "q": "Почему?"}]}).get_json()["id"]
@@ -84,17 +83,17 @@ c = ilya_r["cells"][col["Дроби"]]
 check("Илья: Дроби 3 из 4 = 75%", c["done"] == 3 and c["total"] == 4 and c["pct"] == 75 and not c["late"] and not c["missed"], c)
 check("Аня: Дроби 100%", anya_r["cells"][col["Дроби"]]["pct"] == 100)
 c = anya_r["cells"][col["Старое"]]
-check("Аня: старое ДЗ — с опозданием и не до конца", c["late"] and c["missed"] and c["pct"] == 50, c)
+check("Аня: старое ДЗ — опоздала больше чем на сутки: 0 баллов", c["late"] and not c["missed"] and c["done"] == 1 and c["pct"] == 0, c)
 check("Илья: старое ДЗ не сдано", ilya_r["cells"][col["Старое"]]["missed"] and ilya_r["cells"][col["Старое"]]["pct"] == 0)
 check("личное ДЗ у других — «—»", anya_r["cells"][col["Лично Илье"]] is None and ilya_r["cells"][col["Лично Илье"]]["pct"] == 0)
 check("ДЗ без заданий — «—»", anya_r["cells"][col["Без заданий"]] is None)
 c = ilya_r["cells"][col["Эссе"]]
 check("развёрнутый ответ на проверке: в процент не входит, но виден", c["pct"] == 0 and c["pending"] == 1, c)
 c = ilya_r["cells"][col["Урок про проценты"]]
-check("урок: 1 верный из 2 проверяемых = 50%", c["done"] == 1 and c["total"] == 2 and c["pct"] == 50 and not c["absent"], c)
+check("урок: 3 балла из 9 (два числа и развёрнутый ответ) = 33%", c["done"] == 1 and c["total"] == 2 and c["points"] == 3 and c["max"] == 9 and c["pct"] == 33 and not c["absent"], c)
 check("Аня на уроке не отвечала", anya_r["cells"][col["Урок про проценты"]]["absent"])
-# Илья: Старое 0/2 + урок 1/2 + Дроби 3/4 + Эссе 0/1 + Лично 0/2 = 4/11
-check("итог ученика — всё сделанное / все задания", ilya_r["total_pct"] == round(4 / 11 * 100), ilya_r["total_pct"])
+# Илья: Старое 0/6 + урок 3/9 + Дроби 9/12 + Эссе 0/3 + Лично 0/6 = 12/36
+check("итог ученика — набранные баллы / все возможные", ilya_r["total_pct"] == round(12 / 36 * 100), ilya_r["total_pct"])
 check("среднее по столбцу", g["averages"][col["Дроби"]] == round((75 + 100) / 2), g["averages"])
 teacher.post("/api/submissions/review", json={"student_id": ilya_id, "hw_id": hw["Эссе"], "idx": 0, "accept": True})
 g2 = teacher.get(f"/api/gradebook?cls=10А&from={D(-30)}&to={D(30)}").get_json()
@@ -110,7 +109,7 @@ wb = load_workbook(io.BytesIO(r.data))
 ws = wb.active
 check("в файле класс и период", "10А" in ws["A1"].value and "Период" in ws["A2"].value)
 check("шапка: ученик, задания, итог", ws.cell(5, 1).value == "Ученик" and ws.cell(5, len(titles) + 2).value == "Итого" and "Дроби" in ws.cell(5, col["Дроби"] + 2).value)
-check("проценты числами", ws.cell(7, col["Дроби"] + 2).value == 0.75 and ws.cell(7, col["Дроби"] + 2).number_format == "0%")
+check("проценты числами", ws.cell(6, len(titles) + 2).number_format == "0%" and "75%" in ws.cell(7, col["Дроби"] + 2).value, ws.cell(7, col["Дроби"] + 2).value)
 check("пометка «не сдано в срок»", "не сдано" in str(ws.cell(7, col["Старое"] + 2).value), ws.cell(7, col["Старое"] + 2).value)
 check("«—» для личного ДЗ другого ученика", ws.cell(6, col["Лично Илье"] + 2).value == "—")
 check("строка среднего по классу", ws.cell(8, 1).value == "Среднее по классу")

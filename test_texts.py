@@ -21,6 +21,7 @@ import answers  # noqa: E402
 import clock  # noqa: E402
 import journal  # noqa: E402
 import server  # noqa: E402
+from testkit import save  # noqa: E402
 from db import connect  # noqa: E402
 
 server.accounts.check_class_code = lambda cls, code: None  # код класса проверяет test_roster.py
@@ -62,7 +63,6 @@ teacher_id = teacher.get("/api/me").get_json()["user"]["id"]
 
 teacher.post("/api/homework", json={"cls": "10А", "title": "Числа", "tasks": [{"q": "1/2?", "a": "0,5"}, {"q": "Сочинение", "type": "text"}]})
 hw = ilya.get("/api/homework").get_json()["homework"][0]["id"]
-check("ДЗ: 0,50 засчитано", ilya.post("/api/homework/check", json={"hw_id": hw, "idx": 0, "answer": "0,50"}).get_json().get("correct"))
 check("практика: 15,0 засчитано", ilya.post("/api/practice/check", json={"idx": 0, "answer": "15,0"}).get_json().get("correct"))
 r = teacher.post("/api/lessons", json={"cls": "10А", "title": "Минус", "questions": [{"type": "number", "q": "2 − 5?", "a": "−3"}, {"type": "text", "q": "Почему?"}]}).get_json()
 check("урок: учитель может вписать ответ с длинным минусом", r["ok"], r)
@@ -70,13 +70,16 @@ r2 = ilya.post(f"/api/lessons/{r['id']}/answer", json={"idx": 0, "answer": "- 3"
 check("урок: «- 3» засчитано", r2.get("correct"), r2)
 
 # 2. Длинные тексты: до обещанного предела сохраняются целиком, больше — понятная ошибка
-r = send(ilya, "/api/homework/submit", {"hw_id": hw, "idx": 1, "answer": "ы" * 10000})
+r = send(ilya, "/api/homework/save", {"hw_id": hw, "idx": 1, "answer": "ы" * 10000})
 saved = ilya.get("/api/homework").get_json()["homework"][0]["tasks"][1].get("answer", "")
 check("сочинение 10 000 символов сохранено целиком", r.status_code == 200 and len(saved) == 10000, (r.status_code, len(saved)))
-r = send(ilya, "/api/homework/submit", {"hw_id": hw, "idx": 1, "answer": "ы" * 10001})
+r = send(ilya, "/api/homework/save", {"hw_id": hw, "idx": 1, "answer": "ы" * 10001})
 check("сочинение 10 001 — понятная ошибка", r.status_code == 400 and "10 000" in r.get_json()["error"], r.data)
-r = send(ilya, "/api/homework/submit", {"hw_id": hw, "idx": 1, "answer": "ы" * 100000})
+r = send(ilya, "/api/homework/save", {"hw_id": hw, "idx": 1, "answer": "ы" * 100000})
 check("огромный запрос — 413 и текст ошибки для страницы", r.status_code == 413 and r.get_json().get("error") and r.get_json()["ok"] is False, r.data)
+save(ilya, hw, 0, "0,50")
+r = ilya.post("/api/homework/finish", json={"hw_id": hw}).get_json()
+check("ДЗ: 0,50 засчитано, сочинение ушло учителю целиком", r["done"] == 1 and len(teacher.get("/api/submissions?cls=10А").get_json()["items"][0]["answer"]) == 10000, r)
 topic = teacher.post("/api/topics", json={"cls": "10А", "title": "Тема"}).get_json()["id"]
 r = send(teacher, f"/api/topics/{topic}", {"summary": "ы\n" * 14999 + "ы"})
 check("конспект почти 30 000 символов сохранён целиком", r.status_code == 200 and len(r.get_json()["topic"]["summary"]) == 29999, r.status_code)

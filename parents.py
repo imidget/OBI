@@ -15,7 +15,7 @@ import secrets
 from datetime import datetime, timedelta
 
 import accounts
-from accounts import AccountError, MOSCOW, PARENT, POINTS_ON_TIME, STUDENT
+from accounts import AccountError, MOSCOW, PARENT, STUDENT
 from db import connect
 
 CODE_TTL = timedelta(days=7)
@@ -106,8 +106,8 @@ def summary(parent_row, child_id):
 
     with connect() as conn:
         pts = {}
-        for r in conn.execute("SELECT hw_id, idx, pts FROM solved WHERE user_id = ?", (cid,)):
-            pts.setdefault(r["hw_id"], []).append(r["pts"])
+        for r in conn.execute("SELECT hw_id, idx, pts, max_pts FROM solved WHERE user_id = ?", (cid,)):
+            pts.setdefault(r["hw_id"], []).append((r["pts"], r["max_pts"]))
         pending = {}
         for r in conn.execute("SELECT hw_id FROM submissions WHERE user_id = ? AND status = 'pending'", (cid,)):
             pending[r["hw_id"]] = pending.get(r["hw_id"], 0) + 1
@@ -118,17 +118,19 @@ def summary(parent_row, child_id):
     for h in accounts.list_homework(cls, with_answers=False, user_id=cid)[:30]:
         total = len(h["tasks"])
         done = sum(1 for t in h["tasks"] if t["solved"])
-        late = any(p < POINTS_ON_TIME for p in pts.get(h["id"], []))
+        late = h["late"] or any(m is None and p < 10 for p, m in pts.get(h["id"], []))
         overdue = bool(h["due"]) and datetime.fromisoformat(h["due"]).date() < today
         if total and done == total:
             status = "done_late" if late else "done"
+        elif h["finished"]:
+            status = "progress" if h["pending"] or h["returned"] else "done_late" if late else "done"
         elif overdue and total:
             status = "missed"
-        elif done or pending.get(h["id"]):
+        elif done or h["left"] < total:
             status = "progress"
         else:
             status = "todo" if total else "read"
-        homework.append({"title": h["title"], "subject": h["subject"], "grade": h.get("grade"), "due": h["due"], "extended": h["extended"], "total": total, "done": done,
+        homework.append({"title": h["title"], "subject": h["subject"], "grade": h.get("grade"), "due": h["due"], "extended": h["extended"], "total": total, "done": done, "score": h["score"], "max": h["max"], "finished": h["finished"],
                          "pending": pending.get(h["id"], 0), "status": status, "personal": h["personal"]})
 
     month = gradebook.for_student(child, (today - timedelta(days=30)).isoformat(), today.isoformat())
@@ -136,11 +138,11 @@ def summary(parent_row, child_id):
     for l in lessons.list_for(child)[:10]:
         st = l.get("status") or {}
         lesson_items.append({"title": l["title"], "day": l["day"], "subject": l.get("subject", ""), "grade": l.get("grade"), "answered": st.get("answered", 0), "total": st.get("total", 0),
-                             "score": st.get("score", 0), "graded": st.get("graded", st.get("total", 0)), "done": st.get("done", False)})
-    history = [{"delta": e["delta"], "reason": e["reason"], "at": e["created"]} for e in gifts.history(cid, limit=15)]
+                             "score": st.get("score", 0), "points": st.get("points", 0), "max": st.get("max", 0), "pending": st.get("pending", 0), "graded": st.get("graded", st.get("total", 0)), "done": st.get("done", False)})
+    history = [{"delta": e["delta"], "bonus": e["bonus"], "reason": e["reason"], "at": e["created"]} for e in gifts.history(cid, limit=15)]
     return {
         "child": {"id": cid, "surname": child["surname"], "name": child["name"], "cls": cls},
-        "pts": child["pts"], "place": place, "class_size": len(ranking),
+        "pts": child["pts"], "bonus": child["bonus"], "place": place, "class_size": len(ranking),
         "month_pct": month["total_pct"], "month_grade": month["avg_grade"], "month_items": month["items"],
         "homework": homework, "lessons": lesson_items, "history": history,
         "teachers": [accounts.full_name(t) + (" — " + ", ".join(accounts.subjects_of(t)) if accounts.subjects_of(t) else "")

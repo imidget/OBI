@@ -1,6 +1,6 @@
 """«Работа над ошибками», «Мотивация» и «Избранное» — по настоящим ответам ученика.
 
-Каждая попытка ответа (неверная в ДЗ и любая в «Практике») записывается в таблицу attempts.
+Каждая попытка ответа (ошибки завершённых ДЗ и любая в «Практике») записывается в таблицу attempts.
 Отсюда считаются: какие задания ещё не исправлены, серия дней подряд, цель недели.
 """
 
@@ -8,6 +8,7 @@ import json
 from datetime import date, datetime, timedelta
 
 import bank
+import tries
 from accounts import MOSCOW
 from clock import now_iso
 from db import connect
@@ -39,35 +40,44 @@ def log_attempt(user_id, kind, idx, answer, correct, hw_id=None):
 # ---------- Работа над ошибками ----------
 
 def review(user_row):
-    """Задания, где ученик ошибся и пока не ответил верно."""
+    """Задания, где последний ответ — неверный. Решаются прямо здесь, по тем же правилам, что и «Практика».
+    Задания ДЗ попадают сюда только после «Завершить»: раньше ученик не должен знать, где ошибся."""
+    uid = user_row["id"]
+    items = []
     with connect() as conn:
-        hw_rows = conn.execute(
-            "SELECT a.hw_id, a.idx, MAX(a.id) AS last_id, COUNT(*) AS tries FROM attempts a "
-            "JOIN homework h ON h.id = a.hw_id AND h.cls = ? "
-            "WHERE a.user_id = ? AND a.kind = 'hw' AND a.correct = 0 "
-            "AND NOT EXISTS (SELECT 1 FROM solved s WHERE s.user_id = a.user_id AND s.hw_id = a.hw_id AND s.idx = a.idx) "
-            "GROUP BY a.hw_id, a.idx ORDER BY last_id DESC", (user_row["cls"], user_row["id"])).fetchall()
-        hw_items = []
-        for r in hw_rows:
-            hw = conn.execute("SELECT title, tasks FROM homework WHERE id = ?", (r["hw_id"],)).fetchone()
-            tasks = json.loads(hw["tasks"])
-            if r["idx"] >= len(tasks):
+        done = {r["hw_id"] for r in conn.execute("SELECT hw_id FROM hw_finished WHERE user_id = ?", (uid,))}
+        solved = {(r["hw_id"], r["idx"]) for r in conn.execute("SELECT hw_id, idx FROM solved WHERE user_id = ?", (uid,))}
+        for (hw_id, idx), (wrong, ok, last) in reversed(tries.counts(conn, uid, "hw").items()):
+            if ok or hw_id not in done or (hw_id, idx) in solved:
                 continue
-            last = conn.execute("SELECT answer FROM attempts WHERE id = ?", (r["last_id"],)).fetchone()
-            hw_items.append({"kind": "hw", "hw_id": r["hw_id"], "idx": r["idx"], "title": hw["title"],
-                             "q": tasks[r["idx"]]["q"], "last_answer": last["answer"], "tries": r["tries"]})
-        # В практике: последняя попытка по заданию — неверная
-        pr_rows = conn.execute(
-            "SELECT idx, answer, MAX(id) AS last_id FROM attempts WHERE user_id = ? AND kind = 'practice' GROUP BY idx",
-            (user_row["id"],)).fetchall()
-        practice = []
-        for r in pr_rows:
-            last = conn.execute("SELECT answer, correct FROM attempts WHERE id = ?", (r["last_id"],)).fetchone()
-            if not last["correct"] and 0 <= r["idx"] < len(bank.BANK):
-                tag, q, _, _ = bank.BANK[r["idx"]]
-                practice.append({"kind": "practice", "idx": r["idx"], "title": f"Практика: {tag}", "q": q,
-                                 "last_answer": last["answer"]})
-    return hw_items + practice
+            hw = conn.execute("SELECT title, tasks FROM homework WHERE id = ? AND cls = ?", (hw_id, user_row["cls"])).fetchone()
+            tasks = json.loads(hw["tasks"]) if hw else []
+            if idx < len(tasks):
+                t = tasks[idx]
+                items.append({"kind": "hw", "hw_id": hw_id, "idx": idx, "title": f"ДЗ «{hw['title']}», задание {idx + 1}", "q": t["q"],
+                              "img": t.get("img"), "last_answer": last, **tries.view(t, wrong, False)})
+        for (_, idx), (wrong, ok, last) in reversed(tries.counts(conn, uid, "practice").items()):
+            t = bank.task(idx)
+            if t and not ok:
+                items.append({"kind": "practice", "hw_id": 0, "idx": idx, "title": f"Практика: {t['tag']}", "q": t["q"],
+                              "last_answer": last, **tries.view(t, wrong, False)})
+    return items
+
+
+def practice_states(user_id):
+    """{номер задания в банке: что ученик по нему видит} — чтобы после перезагрузки страницы ничего не терялось."""
+    with connect() as conn:
+        counted = tries.counts(conn, user_id, "practice")
+    return {idx: tries.view(bank.task(idx), wrong, ok) for (_, idx), (wrong, ok, _) in counted.items() if bank.task(idx)}
+
+
+def practice(user_id, idx, answer):
+    """Ответ в «Практике»: записывает попытку и говорит, верно ли и что теперь показать."""
+    ok = bank.check_practice(idx, answer)
+    if ok is None:
+        return None
+    log_attempt(user_id, "practice", idx, answer, ok)
+    return {"correct": ok, **practice_states(user_id)[idx]}
 
 
 def class_mistakes(cls):
@@ -134,8 +144,9 @@ def set_favorite(user_row, kind, idx, hw_id, on):
         raise ValueError
     hw_id = int(hw_id or 0) if kind == "hw" else 0
     with connect() as conn:
-        if kind == "hw" and not conn.execute("SELECT 1 FROM homework WHERE id = ? AND cls = ?",
-                                             (hw_id, user_row["cls"])).fetchone():
+        if kind == "hw" and not conn.execute(
+                "SELECT 1 FROM homework WHERE id = ? AND cls = ? AND (student_id IS NULL OR student_id = ?)",
+                (hw_id, user_row["cls"], user_row["id"])).fetchone():
             raise ValueError
         if kind == "practice" and not 0 <= idx < len(bank.BANK):
             raise ValueError
@@ -148,19 +159,32 @@ def set_favorite(user_row, kind, idx, hw_id, on):
 
 
 def favorites(user_row):
+    """Избранное. Решается прямо здесь, как в «Практике». Исключения — задания незавершённого ДЗ
+    (их решают в самом ДЗ, без подсказок) и развёрнутые ответы: у них нет ключа "mistakes"."""
+    import handin
+    uid = user_row["id"]
     with connect() as conn:
-        rows = conn.execute("SELECT * FROM favorites WHERE user_id = ? ORDER BY created DESC", (user_row["id"],)).fetchall()
+        rows = conn.execute("SELECT * FROM favorites WHERE user_id = ? ORDER BY created DESC", (uid,)).fetchall()
+        practice_ = tries.counts(conn, uid, "practice")
+        hw_ = tries.counts(conn, uid, "hw")
+        done = {r["hw_id"] for r in conn.execute("SELECT hw_id FROM hw_finished WHERE user_id = ?", (uid,))}
+        solved = {(r["hw_id"], r["idx"]) for r in conn.execute("SELECT hw_id, idx FROM solved WHERE user_id = ?", (uid,))}
         result = []
         for r in rows:
+            idx, hw_id = r["idx"], r["hw_id"]
             if r["kind"] == "practice":
-                if 0 <= r["idx"] < len(bank.BANK):
-                    tag, q, _, _ = bank.BANK[r["idx"]]
-                    result.append({"kind": "practice", "idx": r["idx"], "hw_id": 0, "title": f"Практика: {tag}", "q": q})
-            else:
-                hw = conn.execute("SELECT title, tasks FROM homework WHERE id = ?", (r["hw_id"],)).fetchone()
-                if hw:
-                    tasks = json.loads(hw["tasks"])
-                    if r["idx"] < len(tasks):
-                        result.append({"kind": "hw", "idx": r["idx"], "hw_id": r["hw_id"],
-                                       "title": f"ДЗ «{hw['title']}»", "q": tasks[r["idx"]]["q"]})
+                t = bank.task(idx)
+                if t:
+                    wrong, ok, last = practice_.get((0, idx), (0, False, ""))
+                    result.append({"kind": "practice", "idx": idx, "hw_id": 0, "title": f"Практика: {t['tag']}", "q": t["q"],
+                                   "last_answer": last, **tries.view(t, wrong, ok)})
+                continue
+            hw = conn.execute("SELECT title, tasks FROM homework WHERE id = ?", (hw_id,)).fetchone()
+            tasks = json.loads(hw["tasks"]) if hw else []
+            if 0 <= idx < len(tasks):
+                t = tasks[idx]
+                item = {"kind": "hw", "idx": idx, "hw_id": hw_id, "title": f"ДЗ «{hw['title']}»", "q": t["q"], "img": t.get("img")}
+                if hw_id in done and t.get("type") != "text":
+                    item.update(handin.open_state(conn, uid, hw_id, idx, t, hw_, solved))
+                result.append(item)
     return result

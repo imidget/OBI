@@ -103,17 +103,20 @@ def resolve(manual_grade, pct, finished, sc):
     return {"grade": None, "manual": False}
 
 
-def homework_grade(done, total, pending, overdue, manual_grade, sc):
-    finished = total > 0 and pending == 0 and (done >= total or overdue)
-    return resolve(manual_grade, round(done / total * 100) if total else None, finished, sc)
+def homework_grade(score, limit, pending, overdue, manual_grade, sc, finished=False, returned=0):
+    """score из limit — набранные баллы (wallet.homework_score).
+    Оценка появляется, когда ученик завершил ДЗ и учитель проверил всё (или когда прошёл срок)."""
+    ready = limit > 0 and pending == 0 and (score >= limit or overdue or (finished and not returned))
+    return resolve(manual_grade, round(score / limit * 100) if limit else None, ready, sc)
 
 
 def lesson_grade(status, manual_grade, sc):
-    """status — как в lessons._status: answered, score, total, graded, done."""
+    """status — как в lessons._status: answered, points, max, total, done, pending. Процент — доля набранных баллов.
+    Пока развёрнутый ответ ждёт учителя (pending), оценки нет."""
     if not status["total"]:
         return resolve(manual_grade, None, False, sc)
-    pct = round(status["score"] / status["graded"] * 100) if status["graded"] else round(status["answered"] / status["total"] * 100)
-    return resolve(manual_grade, pct, status["done"], sc)
+    pct = round(status["points"] / status["max"] * 100) if status["max"] else round(status["answered"] / status["total"] * 100)
+    return resolve(manual_grade, pct, status["done"] and not status["pending"], sc)
 
 
 def average(grades):

@@ -1,6 +1,6 @@
-"""«Подарочки»: бонусы за баллы, история баллов, продление дедлайна, правка баллов учителем.
+"""«Подарочки»: подарки за бонусы, история баллов и бонусов, продление дедлайна, правка счёта учителем.
 
-Всё считается на сервере: баллы списываются и начисляются в одной транзакции
+Всё считается на сервере: бонусы списываются и начисляются в одной транзакции
 вместе с записью в историю, поэтому баланс и история всегда сходятся.
 """
 
@@ -10,11 +10,12 @@ import secrets
 from datetime import date, datetime, timedelta
 
 import accounts
+import wallet
 from accounts import AccountError, STUDENT, MOSCOW
 from clock import now_iso
 from db import connect
 
-# Встроенные бонусы платформы: код → (название, цена)
+# Встроенные подарки платформы: код → (название, цена в бонусах)
 GIFTS = {
     "smile": ("Смайлик рядом с ником", 30),
     "photo": ("Фото в профиле", 50),
@@ -29,17 +30,11 @@ PHOTO_MAX_BYTES = 3 * 1024 * 1024
 PHOTO_SIZE = 256   # фото уменьшается до 256×256
 
 
-def _log(conn, user_id, delta, reason):
-    conn.execute("INSERT INTO points_log (user_id, delta, reason, created) VALUES (?, ?, ?, ?)",
-                 (user_id, delta, reason, now_iso()))
-
-
 def _spend(conn, user_id, price, title):
-    """Списывает баллы. Если не хватает — ошибка. Вызывать внутри транзакции."""
-    cur = conn.execute("UPDATE users SET pts = pts - ? WHERE id = ? AND pts >= ?", (price, user_id, price))
-    if cur.rowcount != 1:
-        raise AccountError("Не хватает баллов.")
-    _log(conn, user_id, -price, f"Покупка: {title}")
+    """Списывает бонусы (баллы и место в рейтинге не меняются). Не хватает — ошибка. Вызывать внутри транзакции."""
+    if conn.execute("SELECT bonus FROM users WHERE id = ?", (user_id,)).fetchone()["bonus"] < price:
+        raise AccountError("Не хватает бонусов.")
+    wallet.give(conn, user_id, 0, -price, f"Покупка: {title}")
 
 
 def _transaction(conn):
@@ -49,7 +44,7 @@ def _transaction(conn):
 # ---------- Каталог ----------
 
 def catalog(user_row):
-    """Что можно купить: встроенные бонусы и бонусы учителей класса, с отметкой «уже куплено»."""
+    """Что можно купить: встроенные подарки и подарки учителей класса, с отметкой «уже куплено»."""
     with connect() as conn:
         bought = {r["item"] for r in conn.execute("SELECT DISTINCT item FROM purchases WHERE user_id = ?",
                                                   (user_row["id"],))}
@@ -67,7 +62,7 @@ def extendable_homework(user_row):
     today = datetime.now(MOSCOW).date().isoformat()
     result = []
     for h in accounts.list_homework(user_row["cls"], with_answers=False, user_id=user_row["id"]):
-        if h["due"] and h["due"] >= today and not h["extended"]:
+        if h["due"] and h["due"] >= today and not h["extended"] and not h["finished"]:
             result.append({"id": h["id"], "title": h["title"], "due": h["due"]})
     return result
 
@@ -84,7 +79,7 @@ def buy(user_row, data):
             if code in ("smile", "photo"):
                 title, price = GIFTS[code]
                 if conn.execute("SELECT 1 FROM purchases WHERE user_id = ? AND item = ?", (uid, code)).fetchone():
-                    raise AccountError("Этот бонус уже куплен — его можно менять бесплатно в «Профиле».")
+                    raise AccountError("Этот подарок уже куплен — его можно менять бесплатно в «Профиле».")
                 _spend(conn, uid, price, title)
                 conn.execute("INSERT INTO purchases (user_id, item, title, price, created) VALUES (?, ?, ?, ?, ?)",
                              (uid, code, title, price, now_iso()))
@@ -121,20 +116,20 @@ def buy(user_row, data):
                 conn.execute("INSERT INTO purchases (user_id, item, title, price, created) VALUES (?, ?, ?, ?, ?)",
                              (uid, code, title, price, now_iso()))
                 message = "Готово! Учитель получил сообщение и пришлёт материалы курса в «Чат с преподавателем»."
-                for_teacher = f"🎁 Я купил(а) за баллы: {title}. Пришлите, пожалуйста, материалы."
+                for_teacher = f"🎁 Я купил(а) за бонусы: {title}. Пришлите, пожалуйста, материалы."
 
             elif code == "bonus":
                 bonus = conn.execute("SELECT * FROM bonuses WHERE id = ? AND cls = ?",
                                      (int(data.get("bonus_id") or 0), user_row["cls"])).fetchone()
                 if bonus is None:
-                    raise AccountError("Такого бонуса нет.")
+                    raise AccountError("Такого подарка нет.")
                 _spend(conn, uid, bonus["price"], bonus["title"])
                 conn.execute("INSERT INTO purchases (user_id, item, title, price, bonus_id, created) "
                              "VALUES (?, ?, ?, ?, ?, ?)", (uid, code, bonus["title"], bonus["price"], bonus["id"], now_iso()))
                 message = "Готово! Учитель получил сообщение о покупке."
-                for_teacher = f"🎁 Я купил(а) за баллы бонус «{bonus['title']}» ({bonus['price']} баллов)."
+                for_teacher = f"🎁 Я купил(а) подарок «{bonus['title']}» (цена в бонусах: {bonus['price']})."
             else:
-                raise AccountError("Неизвестный бонус.")
+                raise AccountError("Неизвестный подарок.")
             conn.execute("COMMIT")
         except Exception:
             conn.execute("ROLLBACK")
@@ -198,35 +193,30 @@ def photo_path(user_id):
     return os.path.join(PHOTO_DIR, user["photo"])
 
 
-# ---------- История баллов ----------
+# ---------- История баллов и бонусов ----------
 
 def history(user_id, limit=100):
     with connect() as conn:
-        rows = conn.execute("SELECT delta, reason, created FROM points_log WHERE user_id = ? ORDER BY id DESC LIMIT ?",
+        rows = conn.execute("SELECT delta, bonus, reason, created FROM points_log WHERE user_id = ? ORDER BY id DESC LIMIT ?",
                             (user_id, limit)).fetchall()
     return [dict(r) for r in rows]
 
 
 # ---------- Учитель ----------
 
-def adjust_points(teacher_row, student_id, delta, reason):
-    """Учитель вручную меняет баллы ученику (например, исправляет ошибку проверки)."""
+def adjust_points(teacher_row, student_id, pts, bonus, reason):
+    """Учитель вручную меняет баллы и бонусы ученику (например, исправляет ошибку проверки)."""
     if not accounts.teaches_student(teacher_row["id"], student_id):
         raise AccountError("Этот ученик не из ваших классов.")
-    if not isinstance(delta, int) or delta == 0 or abs(delta) > 1000:
-        raise AccountError("Укажите число от −1000 до 1000, не ноль.")
+    if any(type(n) is not int or abs(n) > 1000 for n in (pts, bonus)) or not (pts or bonus):
+        raise AccountError("Укажите целые числа от −1000 до 1000; хотя бы одно — не ноль.")
     reason = (reason or "").strip()[:200]
     if not reason:
-        raise AccountError("Укажите причину — ученик увидит её в истории баллов.")
-    teacher = accounts.full_name(teacher_row)
+        raise AccountError("Укажите причину — ученик увидит её в истории.")
     with connect() as conn:
         _transaction(conn)
         try:
-            pts = conn.execute("SELECT pts FROM users WHERE id = ?", (student_id,)).fetchone()["pts"]
-            if pts + delta < 0:
-                raise AccountError(f"У ученика {pts} баллов: столько списать нельзя.")
-            conn.execute("UPDATE users SET pts = pts + ? WHERE id = ?", (delta, student_id))
-            _log(conn, student_id, delta, f"Учитель {teacher}: {reason}")
+            wallet.give(conn, student_id, pts, bonus, f"Учитель {accounts.full_name(teacher_row)}: {reason}")
             conn.execute("COMMIT")
         except Exception:
             conn.execute("ROLLBACK")
@@ -263,9 +253,9 @@ def add_bonus(teacher_row, cls, title, price):
         raise AccountError("Этот класс не закреплён за вами.")
     title = (title or "").strip()[:100]
     if not title:
-        raise AccountError("Напишите название бонуса.")
+        raise AccountError("Напишите название подарка.")
     if not isinstance(price, int) or not 1 <= price <= 1000:
-        raise AccountError("Цена — от 1 до 1000 баллов.")
+        raise AccountError("Цена — от 1 до 1000 бонусов.")
     with connect() as conn:
         conn.execute("INSERT INTO bonuses (cls, title, price, created_by, created) VALUES (?, ?, ?, ?, ?)",
                      (accounts.normalize_class(cls), title, price, teacher_row["id"], now_iso()))
@@ -275,7 +265,7 @@ def delete_bonus(teacher_row, bonus_id):
     with connect() as conn:
         b = conn.execute("SELECT cls FROM bonuses WHERE id = ?", (bonus_id,)).fetchone()
         if b is None or not accounts.teaches(teacher_row["id"], b["cls"]):
-            raise AccountError("Бонус не найден.")
+            raise AccountError("Подарок не найден.")
         conn.execute("DELETE FROM bonuses WHERE id = ?", (bonus_id,))
 
 

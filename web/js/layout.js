@@ -81,12 +81,12 @@ async function renderStudentDash(u) {
   hsub.textContent = parts.length ? parts.join(' · ').replace(/^./, c => c.toUpperCase()) + '.' : 'Все задания решены — можно потренироваться в «Практике».';
 
   const deadlines = r.deadlines.length
-    ? r.deadlines.map(d => `<div class="list-row go" data-go="homework" data-deadline="${d.id}" role="button" tabindex="0"><span class="ni" aria-hidden="true">📚</span><div class="grow">${subjTag(d.subject)} <b>${esc(d.title)}</b>${d.extended ? ' <span class="tag" style="background:var(--sky)">продлено</span>' : ''}<div class="meta">${dueText(d)}${d.total ? ` · решено ${d.solved} из ${d.total}` : ''}</div>${d.total ? `<div class="bar" style="margin:6px 0 0"><i style="width:${Math.round(d.solved / d.total * 100)}%"></i></div>` : ''}</div></div>`).join('')
+    ? r.deadlines.map(d => `<div class="list-row go" data-go="homework" data-deadline="${d.id}" role="button" tabindex="0"><span class="ni" aria-hidden="true">📚</span><div class="grow">${subjTag(d.subject)} <b>${esc(d.title)}</b>${d.extended ? ' <span class="tag" style="background:var(--sky)">продлено</span>' : ''}<div class="meta">${dueText(d)}${d.total ? (d.returned ? ` · вернули на доработку: ${d.returned}` : d.solved >= d.total ? ' · осталось нажать «Завершить»' : ` · ответов: ${d.solved} из ${d.total}`) : ''}</div>${d.total ? `<div class="bar" style="margin:6px 0 0"><i style="width:${Math.round(d.solved / d.total * 100)}%"></i></div>` : ''}</div></div>`).join('')
       + (r.deadlines_total > r.deadlines.length ? `<p style="margin-top:8px">И ещё ${r.deadlines_total - r.deadlines.length} — в разделе «Домашнее задание».</p>` : '')
     : `<div class="empty" style="padding:12px"><div class="ei" aria-hidden="true">🎉</div><h3>Все задания решены</h3><p>Новые задания появятся, когда учитель их выдаст.</p><button class="btn alt" data-go="practice">Потренироваться в «Практике»</button></div>`;
   const events = r.events.length
     ? r.events.map(e => e.kind == 'points'
-      ? `<div class="list-row"><span class="ni" aria-hidden="true">${e.delta > 0 ? '⭐' : '🎁'}</span><div class="grow">${esc(e.text)}<div class="meta">${fmtTime(e.at)}</div></div><b style="color:${e.delta > 0 ? 'var(--ok)' : 'var(--bad)'}">${e.delta > 0 ? '+' : '−'}${Math.abs(e.delta)}</b></div>`
+      ? `<div class="list-row"><span class="ni" aria-hidden="true">${e.delta > 0 || e.bonus > 0 ? '⭐' : '🎁'}</span><div class="grow">${esc(e.text)}<div class="meta">${fmtTime(e.at)}</div></div>${sumHTML(e)}</div>`
       : `<div class="list-row go" data-teacher-open="${e.teacher_id}" data-name="${esc(e.from)}" role="button" tabindex="0"><span class="ni" aria-hidden="true">💬</span><div class="grow"><b>${esc(e.from)}</b>${e.unread ? ' <span class="tag" style="background:var(--sage-d);color:var(--card)">новое</span>' : ''}<div style="white-space:pre-wrap">${esc(e.text)}</div><div class="meta">${fmtTime(e.at)}</div></div></div>`).join('')
     : '<p>Здесь появятся начисления баллов и ответы учителей.</p>';
   const pct = Math.min(100, Math.round(m.week_done / m.week_goal * 100));
@@ -94,12 +94,12 @@ async function renderStudentDash(u) {
   hgrid.innerHTML = `<div class="dash-stack">
 <div class="card"><h3>📅 Ближайшие дедлайны</h3>${deadlines}</div>
 <div class="tiles">
-<div class="card tile go" data-go="gifts"><h3>⭐ Баллы</h3><div class="big">${r.pts}</div><p>Потратить в «Подарочках»</p></div>
+<div class="card tile go" data-go="gifts"><h3>🎁 Бонусы</h3><div class="big">${r.bonus}</div><p>Потратить в «Подарочках»<br>⭐ Баллы для рейтинга: <b style="color:var(--ink)">${r.pts}</b></p></div>
 <div class="card tile go" data-go="rating"><h3>🏆 Рейтинг</h3><div class="big">${r.place || '—'}</div><p>место из ${r.class_size} в ${esc(r.cls)}</p></div>
 <div class="card tile go" data-go="motivation"><h3>🔥 Неделя</h3><div class="big">${Math.min(m.week_done, m.week_goal)}/${m.week_goal}</div><div class="bar" style="margin:6px 0"><i style="width:${pct}%"></i></div><p>${m.streak ? 'серия ' + daysWord(m.streak) : 'начни серию сегодня'}</p></div>
 <div class="card tile go" data-go="review"><h3>🔁 Ошибки</h3><div class="big">${r.review}</div><p>${r.review ? 'на повтор' : 'исправлять нечего'}</p></div>
 ${r.unread ? `<div class="card tile go" data-go="chat"><h3>💬 Чат</h3><div class="big">${r.unread}</div><p>${plural(r.unread, 'новый ответ', 'новых ответа', 'новых ответов')} учителя</p></div>` : ''}
-${r.lesson ? `<div class="card tile go" data-open-lesson="${r.lesson.id}" role="button" tabindex="0"><h3>📖 Урок дня</h3><p>${esc(r.lesson.title)}</p>${r.lesson.status && r.lesson.status.done ? `<span class="tag" style="background:var(--ok);color:#fff">пройден ${r.lesson.status.score}/${r.lesson.status.total}</span>` : ''}</div>` : `<div class="card tile go" data-go="lesson"><h3>📖 Уроки</h3><p>Новых уроков пока нет</p></div>`}
+${r.lesson ? `<div class="card tile go" data-open-lesson="${r.lesson.id}" role="button" tabindex="0"><h3>📖 Урок дня</h3><p>${esc(r.lesson.title)}</p>${r.lesson.status && r.lesson.status.done ? `<span class="tag" style="background:var(--ok);color:#fff">пройден · ${ptsText(r.lesson.status.points)} из ${r.lesson.status.max}</span>` : ''}</div>` : `<div class="card tile go" data-go="lesson"><h3>📖 Уроки</h3><p>Новых уроков пока нет</p></div>`}
 </div>
 <div class="card"><h3>🕑 Последние события</h3>${events}</div></div>`; // события — внизу страницы
 }

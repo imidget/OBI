@@ -10,6 +10,7 @@ os.environ["OPERATOR_PASSWORD"] = "test-password-123"
 os.environ["PHOTO_DIR"] = tempfile.mkdtemp()
 
 import server  # noqa: E402
+from testkit import hand_in  # noqa: E402
 import parents  # noqa: E402
 from accounts import MOSCOW  # noqa: E402
 from datetime import datetime  # noqa: E402
@@ -47,8 +48,8 @@ teacher.post("/api/homework", json={"cls": "9А", "title": "Дроби", "due": 
 teacher.post("/api/homework", json={"cls": "9А", "title": "Старое", "due": D(-3), "tasks": [{"q": "1", "a": "1"}]})
 teacher.post("/api/homework", json={"cls": "9А", "title": "Сочинение", "due": D(5), "tasks": [{"q": "Опишите", "type": "text"}]})
 hw = {h["title"]: h["id"] for h in ilya.get("/api/homework").get_json()["homework"]}
-ilya.post("/api/homework/check", json={"hw_id": hw["Дроби"], "idx": 0, "answer": "1"})
-ilya.post("/api/homework/submit", json={"hw_id": hw["Сочинение"], "idx": 0, "answer": "Секретный текст ученика"})
+hand_in(ilya, hw["Дроби"], "1", "3")
+hand_in(ilya, hw["Сочинение"], "Секретный текст ученика")
 ilya.post("/api/messages", json={"teacher_id": teacher.get("/api/me").get_json()["user"]["id"], "text": "Личное сообщение учителю"})
 lid = teacher.post("/api/lessons", json={"cls": "9А", "title": "Проценты", "day": D(0), "questions": [{"type": "number", "q": "10% от 50", "a": "5"}]}).get_json()["id"]
 ilya.post(f"/api/lessons/{lid}/answer", json={"idx": 0, "answer": "5"})
@@ -70,14 +71,14 @@ check("родитель входит по ФИО и паролю", client("10.9.
 ch = mom.get("/api/parent/children").get_json()["children"]
 check("в списке — свой ребёнок", [(x["name"], x["cls"]) for x in ch] == [("Илья", "9А")], ch)
 s = mom.get(f"/api/parent/child/{ilya_id}").get_json()
-check("баллы и место в рейтинге", s["ok"] and s["pts"] == 10 and s["place"] == 1 and s["class_size"] == 2, s)
+check("баллы и место в рейтинге", s["ok"] and s["pts"] == 6 and s["bonus"] == 6 and s["place"] == 1 and s["class_size"] == 2, s)
 st = {h["title"]: h for h in s["homework"]}
-check("ДЗ: в процессе, не сдано в срок, на проверке",
-      st["Дроби"]["status"] == "progress" and st["Дроби"]["done"] == 1 and st["Старое"]["status"] == "missed"
+check("ДЗ: завершено (верно 1 из 2), не сдано в срок, на проверке",
+      st["Дроби"]["status"] == "done" and st["Дроби"]["done"] == 1 and st["Старое"]["status"] == "missed"
       and st["Сочинение"]["pending"] == 1, st)
 check("урок: 1 из 1 верно", s["lessons"][0]["score"] == 1 and s["lessons"][0]["done"], s["lessons"])
 check("процент за месяц посчитан", s["month_pct"] is not None and s["month_items"], s["month_pct"])
-check("история баллов есть", s["history"] and s["history"][0]["delta"] == 10)
+check("история баллов есть", s["history"] and sorted(x["delta"] for x in s["history"]) == [3, 3], s["history"])
 check("учителя класса показаны с предметом", s["teachers"] == ["Иванова Мария Петровна — Математика"], s["teachers"])
 flat = str(s)
 check("тексты ответов и переписка родителю не видны", "Секретный текст" not in flat and "Личное сообщение" not in flat)
@@ -88,7 +89,7 @@ for path in ("/api/dashboard", "/api/homework", "/api/messages/unread", "/api/to
     code = mom.get(path).status_code
     check(f"родителю закрыто {path}", code == 403, code)
 check("родитель не пишет в чат", mom.post("/api/messages", json={"teacher_id": 1, "text": "x"}).status_code == 403)
-check("родитель не отвечает на ДЗ", mom.post("/api/homework/check", json={"hw_id": hw["Дроби"], "idx": 1, "answer": "2"}).status_code == 403)
+check("родитель не отвечает на ДЗ", mom.post("/api/homework/save", json={"hw_id": hw["Дроби"], "idx": 1, "answer": "2"}).status_code == 403)
 check("свои настройки родителю доступны", mom.get("/api/settings").get_json()["ok"])
 check("учитель не видит страницу родителя", teacher.get(f"/api/parent/child/{ilya_id}").status_code == 403)
 check("ученик не видит страницу родителя", ilya.get(f"/api/parent/child/{ilya_id}").status_code == 403)

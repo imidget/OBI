@@ -11,6 +11,7 @@ os.environ["OPERATOR_PASSWORD"] = "test-password-123"
 os.environ["PHOTO_DIR"] = tempfile.mkdtemp()
 
 import server  # noqa: E402
+from testkit import hand_in, save  # noqa: E402
 import grading  # noqa: E402
 import parents  # noqa: E402
 from accounts import MOSCOW  # noqa: E402
@@ -58,17 +59,16 @@ check("ученик пороги не меняет", ilya.post("/api/grades/scal
 
 # ---------- Автоматическая оценка за ДЗ ----------
 teacher.post("/api/homework", json={"cls": "9А", "title": "Готово", "due": D(5), "tasks": T(4)})
-teacher.post("/api/homework", json={"cls": "9А", "title": "Просрочено", "due": D(-2), "tasks": T(4)})
+teacher.post("/api/homework", json={"cls": "9А", "title": "Просрочено", "due": D(5), "tasks": T(4)})
 teacher.post("/api/homework", json={"cls": "9А", "title": "Идёт", "due": D(5), "tasks": T(4)})
 teacher.post("/api/homework", json={"cls": "9А", "title": "Эссе", "due": D(-1), "tasks": [{"q": "Опишите", "type": "text"}]})
 teacher.post("/api/homework", json={"cls": "9А", "title": "Прочитать", "due": D(-1), "text": "Параграф 5"})
 hw = {h["title"]: h["id"] for h in ilya.get("/api/homework").get_json()["homework"]}
-for i in range(4):
-    ilya.post("/api/homework/check", json={"hw_id": hw["Готово"], "idx": i, "answer": str(i)})
-for i in range(3):
-    ilya.post("/api/homework/check", json={"hw_id": hw["Просрочено"], "idx": i, "answer": str(i)})
-ilya.post("/api/homework/check", json={"hw_id": hw["Идёт"], "idx": 0, "answer": "0"})
-ilya.post("/api/homework/submit", json={"hw_id": hw["Эссе"], "idx": 0, "answer": "Текст"})
+hand_in(ilya, hw["Готово"], "0", "1", "2", "3")
+hand_in(ilya, hw["Просрочено"], "0", "1", "2", "не знаю")
+teacher.post(f"/api/homework/{hw['Просрочено']}/edit", json={"due": D(-2)})  # Илья сдал вовремя, потом срок прошёл
+save(ilya, hw["Идёт"], 0, "0")
+hand_in(ilya, hw["Эссе"], "Текст")
 g = {h["title"]: h for h in ilya.get("/api/homework").get_json()["homework"]}
 check("всё сделано — 5", g["Готово"]["grade"] == 5 and not g["Готово"]["grade_manual"], g["Готово"])
 check("срок прошёл, сделано 3 из 4 (75%) — 4", g["Просрочено"]["grade"] == 4, g["Просрочено"])
@@ -103,9 +103,12 @@ lid = teacher.post("/api/lessons", json={"cls": "9А", "title": "Процент�
     {"type": "number", "q": "1", "a": "1"}, {"type": "number", "q": "2", "a": "2"}, {"type": "text", "q": "Почему?"}]}).get_json()["id"]
 ilya.post(f"/api/lessons/{lid}/answer", json={"idx": 0, "answer": "1"})
 check("урок не пройден до конца — оценки нет", ilya.get("/api/lessons").get_json()["lessons"][0]["grade"] is None)
-ilya.post(f"/api/lessons/{lid}/answer", json={"idx": 1, "answer": "5"})
+for _ in range(5):
+    ilya.post(f"/api/lessons/{lid}/answer", json={"idx": 1, "answer": "5"})
 ilya.post(f"/api/lessons/{lid}/answer", json={"idx": 2, "answer": "Потому что"})
-check("урок: 1 из 2 проверяемых (50%) — 3", ilya.get("/api/lessons").get_json()["lessons"][0]["grade"] == 3)
+check("развёрнутый ответ не проверен — оценки ещё нет", ilya.get("/api/lessons").get_json()["lessons"][0]["grade"] is None)
+teacher.post(f"/api/lessons/{lid}/review", json={"student_id": ilya_id, "idx": 2, "points": 2})
+check("урок: 5 баллов из 9 (56%) — 3", ilya.get("/api/lessons").get_json()["lessons"][0]["grade"] == 3)
 teacher.post("/api/grades", json={"kind": "lesson", "item_id": lid, "student_id": ilya_id, "grade": 4})
 check("ручная оценка за урок (например, за развёрнутый ответ)", ilya.get("/api/lessons").get_json()["lessons"][0]["grade"] == 4)
 

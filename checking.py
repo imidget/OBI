@@ -10,7 +10,9 @@ from datetime import date, datetime
 
 import accounts
 import grading
-from accounts import AccountError, MOSCOW, POINTS_ON_TIME, STUDENT
+import handin
+import wallet
+from accounts import AccountError, MOSCOW, STUDENT
 from db import connect
 
 NO_SUBJECT = ""   # ДЗ, выданные до появления предметов
@@ -33,29 +35,31 @@ def _students_for(conn, hw):
 
 
 def _student_state(conn, hw, student_id, tasks, today):
-    solved = {r["idx"]: r for r in conn.execute("SELECT idx, pts, at FROM solved WHERE user_id = ? AND hw_id = ?", (student_id, hw["id"]))}
+    solved = {r["idx"]: r for r in conn.execute("SELECT idx, pts, max_pts, at FROM solved WHERE user_id = ? AND hw_id = ?", (student_id, hw["id"]))}
     subs = {r["idx"]: r for r in conn.execute("SELECT idx, status FROM submissions WHERE user_id = ? AND hw_id = ?", (student_id, hw["id"]))}
     total = len(tasks)
     done = sum(1 for i in range(total) if i in solved)
+    handed = handin.progress(conn, hw["id"], student_id, total)
     pending = sum(1 for i, s in subs.items() if s["status"] == "pending" and i not in solved)
     returned = sum(1 for i, s in subs.items() if s["status"] == "returned" and i not in solved)
     due, extended = accounts.personal_due(conn, hw, student_id)
-    late = any(r["pts"] < POINTS_ON_TIME for r in solved.values())
-    missed = bool(due) and date.fromisoformat(due) < today and done < total
-    if total and done == total:
+    late = any(r["max_pts"] is None and r["pts"] < 10 for r in solved.values()) or bool(due and (handed["finished_at"] or "")[:10] > due)
+    missed = bool(due) and date.fromisoformat(due) < today and done < total and not handed["finished"]
+    if total and (done == total or (handed["finished"] and not pending and not returned)):
         status = "done_late" if late else "done"
     elif pending:
         status = "pending"
     elif missed:
         status = "missed"
-    elif done or returned:
+    elif done or returned or handed["answered"]:
         status = "progress"
     else:
         status = "todo" if total else "read"
     overdue = bool(due) and date.fromisoformat(due) < today
-    grade = grading.homework_grade(done, total, pending, overdue, grading.manual(conn, "hw", hw["id"], student_id),
-                                   grading.scale(hw["created_by"]))
-    return {"done": done, "total": total, "pending": pending, "returned": returned, "late": late, "missed": missed,
+    score, limit = wallet.homework_score(tasks, {i: (r["pts"], r["max_pts"]) for i, r in solved.items()})
+    grade = grading.homework_grade(score, limit, pending, overdue, grading.manual(conn, "hw", hw["id"], student_id),
+                                   grading.scale(hw["created_by"]), handed["finished"], returned)
+    return {"score": score, "max": limit, "finished": handed["finished"], "answered": handed["answered"], "done": done, "total": total, "pending": pending, "returned": returned, "late": late, "missed": missed,
             "due": due, "extended": extended, "status": status, **grade}
 
 
@@ -135,25 +139,30 @@ def student_work(teacher_row, hw_id, student_id):
             raise AccountError("Это задание не выдавалось этому ученику.")
         student = accounts.get_user(student_id)
         tasks = json.loads(hw["tasks"])
-        solved = {r["idx"]: r for r in conn.execute("SELECT idx, pts, at FROM solved WHERE user_id = ? AND hw_id = ?", (student_id, hw_id))}
+        solved = {r["idx"]: r for r in conn.execute("SELECT idx, pts, max_pts, at FROM solved WHERE user_id = ? AND hw_id = ?", (student_id, hw_id))}
         subs = {r["idx"]: r for r in conn.execute("SELECT * FROM submissions WHERE user_id = ? AND hw_id = ?", (student_id, hw_id))}
+        given = {r["idx"]: r["answer"] for r in conn.execute("SELECT idx, answer FROM hw_answers WHERE user_id = ? AND hw_id = ?",
+                                                             (student_id, hw_id))}
         state = _student_state(conn, hw, student_id, tasks, today)
         order = [s["id"] for s in _students_for(conn, hw)]
     items = []
     for i, t in enumerate(tasks):
         item = {"idx": i, "q": t["q"], "type": t.get("type", "number"), "img": t.get("img"), "a": t.get("a", ""),
-                "solved": i in solved}
+                "solved": i in solved, "max": wallet.task_max(t)}
         if i in solved:
             item.update(pts=solved[i]["pts"], at=solved[i]["at"])
+        if state["finished"] and i in given and item["type"] != "text":  # что ответил — после «Завершить»
+            item["given"] = given[i]
         sub = subs.get(i)
         if sub:
             item["submission"] = {"answer": sub["answer"], "photos": json.loads(sub["photos"] or "[]"), "status": sub["status"],
-                                  "comment": sub["comment"], "submitted_at": sub["submitted_at"], "reviewed_at": sub["reviewed_at"]}
+                                  "comment": sub["comment"], "pts": sub["pts"], "submitted_at": sub["submitted_at"], "reviewed_at": sub["reviewed_at"]}
         items.append(item)
     pos = order.index(student_id)
     sc = grading.scale(hw["created_by"])
-    auto = grading.homework_grade(state["done"], state["total"], state["pending"],
-                                  bool(state["due"]) and date.fromisoformat(state["due"]) < today, None, sc)["grade"]
+    auto = grading.homework_grade(state["score"], state["max"], state["pending"],
+                                  bool(state["due"]) and date.fromisoformat(state["due"]) < today, None, sc,
+                                  state["finished"], state["returned"])["grade"]
     return {"hw": {"id": hw["id"], "title": hw["title"], "cls": hw["cls"], "subject": hw["subject"] or NO_SUBJECT, "due": hw["due"]},
             "student": {"id": student_id, "name": f"{student['surname']} {student['name']}"},
             "auto_grade": auto, "scale": {"t5": sc[0], "t4": sc[1], "t3": sc[2]},

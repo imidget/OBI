@@ -77,19 +77,21 @@ check("правильных ответов ученик не получает",
 check("варианты видны только у задания с вариантами", "options" in d["questions"][0] and "options" not in d["questions"][1])
 check("чужой класс урок не видит", stranger.get(f"/api/lessons/{lid}").status_code == 404)
 r = student.post(f"/api/lessons/{lid}/answer", json={"idx": 0, "choice": 0}).get_json()
-check("неверный вариант: показан правильный", r["correct"] is False and r["correct_choice"] == 1 and r["counted"], r)
-r = student.post(f"/api/lessons/{lid}/answer", json={"idx": 0, "choice": 1}).get_json()
-check("повторный ответ в зачёт не идёт", r["correct"] and not r["counted"] and r["status"]["score"] == 0, r)
+check("неверный вариант: правильный не показан", r["correct"] is False and "correct_choice" not in r and "right" not in r and r["mistakes"] == 1, r)
+for _ in range(4):
+    r = student.post(f"/api/lessons/{lid}/answer", json={"idx": 0, "choice": 0}).get_json()
+check("5 ошибок: задание закончено, совет обратиться к учителю", r["closed"] and r["ask_teacher"] and r["status"]["score"] == 0, r)
 check("пустой числовой ответ — отклонён", student.post(f"/api/lessons/{lid}/answer", json={"idx": 1, "answer": " "}).status_code == 400)
 r = student.post(f"/api/lessons/{lid}/answer", json={"idx": 1, "answer": " 16 "}).get_json()
-check("число верно", r["correct"] is True and r["right"] == "16", r)
-r = student.post(f"/api/lessons/{lid}/answer", json={"idx": 2, "answer": "0,3"}).get_json()
-check("число неверно: показан правильный", r["correct"] is False and r["right"] == "30", r)
+check("число верно", r["correct"] is True and r["solved"], r)
+for _ in range(5):
+    r = student.post(f"/api/lessons/{lid}/answer", json={"idx": 2, "answer": "0,3"}).get_json()
+check("число неверно: правильный не показан", r["correct"] is False and "right" not in r and "30" not in str(r), r)
 r = student.post(f"/api/lessons/{lid}/answer", json={"idx": 3, "answer": "Чтобы сравнивать доли."}).get_json()
 check("развёрнутый ответ принят без оценки", r["correct"] is None and r["counted"], r)
 check("урок пройден: 1 из 3 проверяемых", r["status"]["done"] and r["status"]["score"] == 1 and r["status"]["graded"] == 3 and r["status"]["total"] == 4, r)
 d = student.get(f"/api/lessons/{lid}").get_json()["lesson"]["questions"]
-check("после ответа видно свой и правильный ответ", d[0]["choice"] == 0 and d[0]["correct"] == 1 and d[2]["answer"] == "0,3" and d[2]["right"] == "30" and d[3]["answer"].startswith("Чтобы"), d)
+check("после ответа виден свой ответ, но не правильный", d[0]["choice"] == 0 and "right" not in d[0] and d[2]["answer"] == "0,3" and "right" not in d[2] and d[3]["answer"].startswith("Чтобы"), d)
 check("неверный номер задания", student.post(f"/api/lessons/{lid}/answer", json={"idx": 9, "choice": 0}).status_code == 400)
 
 # ---------- Уроки: учитель ----------
@@ -97,7 +99,7 @@ lst = teacher.get("/api/lessons?cls=10А").get_json()["lessons"]
 check("учитель видит, сколько прошли", [l for l in lst if l["id"] == lid][0]["done"] == 1, lst)
 pr = teacher.get(f"/api/lessons/{lid}/progress").get_json()["students"]
 check("прогресс по ученикам и развёрнутые ответы",
-      len(pr) == 1 and pr[0]["score"] == 1 and pr[0]["done"] and pr[0]["texts"] == [{"idx": 3, "q": "Объясните, зачем нужны проценты.", "answer": "Чтобы сравнивать доли."}], pr)
+      len(pr) == 1 and pr[0]["score"] == 1 and pr[0]["done"] and pr[0]["texts"] == [{"idx": 3, "q": "Объясните, зачем нужны проценты.", "answer": "Чтобы сравнивать доли.", "pts": None, "max": 3}] and pr[0]["pending"] == 1, pr)
 check("чужой учитель прогресс не видит", other_teacher.get(f"/api/lessons/{lid}/progress").status_code == 404)
 check("чужой учитель не удаляет", other_teacher.delete(f"/api/lessons/{lid}", json={}).status_code == 404)
 check("учитель удаляет урок", teacher.delete(f"/api/lessons/{future}", json={}).get_json()["ok"])

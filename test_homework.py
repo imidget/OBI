@@ -9,6 +9,7 @@ os.environ["OPERATOR_PASSWORD"] = "test-password-123"
 os.environ["PHOTO_DIR"] = tempfile.mkdtemp()
 
 import server  # noqa: E402
+from testkit import hand_in  # noqa: E402
 
 server.accounts.check_class_code = lambda cls, code: None  # код класса проверяет test_roster.py
 server.accounts.request_teacher_class = server.accounts.add_teacher_class  # подтверждение классов проверяет test_approval.py
@@ -47,8 +48,8 @@ hw = ilya.get("/api/homework").get_json()["homework"][0]
 hw_id = hw["id"]
 check("ученик видит ссылку и тип задания", hw["link"] == "https://fipi.ru/doc" and hw["tasks"][0]["type"] == "text" and hw["tasks"][1]["type"] == "number", hw)
 check("автопроверка для развёрнутого ответа не работает", ilya.post("/api/homework/check", json={"hw_id": hw_id, "idx": 0, "answer": "x"}).status_code == 400)
-check("пустой ответ не отправляется", ilya.post("/api/homework/submit", json={"hw_id": hw_id, "idx": 0, "answer": " "}).status_code == 400)
-check("развёрнутый ответ отправлен", ilya.post("/api/homework/submit", json={"hw_id": hw_id, "idx": 0, "answer": "В магазине на скидках."}).get_json()["ok"])
+r = hand_in(ilya, hw_id, "В магазине на скидках.", "41")
+check("развёрнутый ответ отправлен", r["sent"] == 1 and r["done"] == 0, r)
 t = ilya.get("/api/homework").get_json()["homework"][0]["tasks"][0]
 check("у ученика статус «на проверке»", t["status"] == "pending" and t["answer"] == "В магазине на скидках." and not t["solved"], t)
 pend = teacher.get("/api/submissions?cls=10А").get_json()["items"]
@@ -59,12 +60,13 @@ check("вернуть без комментария нельзя", teacher.post(
 teacher.post("/api/submissions/review", json={"student_id": ilya_id, "hw_id": hw_id, "idx": 0, "accept": False, "comment": "Добавьте ещё пример"})
 t = ilya.get("/api/homework").get_json()["homework"][0]["tasks"][0]
 check("ученик видит возврат с комментарием", t["status"] == "returned" and t["comment"] == "Добавьте ещё пример", t)
+check("пустой ответ не отправляется", ilya.post("/api/homework/submit", json={"hw_id": hw_id, "idx": 0, "answer": " "}).status_code == 400)
 ilya.post("/api/homework/submit", json={"hw_id": hw_id, "idx": 0, "answer": "В магазине и в банке."})
 r = teacher.post("/api/submissions/review", json={"student_id": ilya_id, "hw_id": hw_id, "idx": 0, "accept": True}).get_json()
-check("учитель принял: +10 баллов", r["ok"] and r["awarded"] == 10, r)
+check("учитель принял: +3 балла (максимум не указан — 3)", r["ok"] and r["awarded"] == 3, r)
 me = ilya.get("/api/me").get_json()["user"]
 t = ilya.get("/api/homework").get_json()["homework"][0]["tasks"][0]
-check("задание решено, баллы начислены", t["solved"] and t["status"] == "accepted" and me["pts"] == 10, (t, me["pts"]))
+check("задание решено, баллы начислены", t["solved"] and t["status"] == "accepted" and me["pts"] == 3, (t, me["pts"]))
 check("повторная проверка невозможна", teacher.post("/api/submissions/review", json={"student_id": ilya_id, "hw_id": hw_id, "idx": 0, "accept": True}).status_code == 400)
 check("принятый ответ не переотправить", ilya.post("/api/homework/submit", json={"hw_id": hw_id, "idx": 0, "answer": "ещё"}).status_code == 400)
 check("в истории баллов — «проверил учитель»", "проверил учитель" in ilya.get("/api/points/history").get_json()["history"][0]["reason"])

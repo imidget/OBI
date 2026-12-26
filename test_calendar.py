@@ -11,6 +11,7 @@ os.environ["PHOTO_DIR"] = tempfile.mkdtemp()
 os.environ["TELEGRAM_BOT_TOKEN"] = ""
 
 import server  # noqa: E402
+from testkit import hand_in, save  # noqa: E402
 import calendar_page  # noqa: E402
 import parents  # noqa: E402
 from accounts import MOSCOW  # noqa: E402
@@ -59,7 +60,7 @@ teacher.post("/api/homework", json={"cls": "9Б", "title": "Углы", "due": D(
 teacher.post("/api/homework", json={"cls": "9А", "title": "Далеко", "due": D(45), "tasks": [{"q": "6+6", "a": "12"}]})
 teacher.post("/api/lessons", json={"cls": "9А", "title": "Проценты", "day": D(0), "questions": [{"type": "number", "q": "1", "a": "1"}]})
 hws = {h["title"]: h["id"] for h in ilya.get("/api/homework").get_json()["homework"]}
-ilya.post("/api/homework/check", json={"hw_id": hws["Дроби"], "idx": 0, "answer": "2"})
+save(ilya, hws["Дроби"], 0, "2")
 
 
 def events(r):
@@ -75,7 +76,7 @@ check("ДЗ стоит на дне срока", (not in_month(2)) or r["days"][D
 check("ДЗ без срока в календаре нет", "Без срока" not in ev)
 check("ДЗ другого класса не видно", "Углы" not in ev)
 if in_month(2):
-    check("у ДЗ — сколько решено", ev["Дроби"]["solved"] == 1 and ev["Дроби"]["total"] == 2, ev["Дроби"])
+    check("у ДЗ — на сколько заданий ответил", ev["Дроби"]["answered"] == 1 and ev["Дроби"]["total"] == 2, ev["Дроби"])
 if in_month(-3):
     check("прошедший срок с несделанным — «просрочено»", ev["Старое"]["status"] == "missed", ev["Старое"])
 lesson_days = [d for d, es in r["days"].items() if any(e["kind"] == "lesson" for e in es)]
@@ -130,7 +131,7 @@ check("в файле нет уроков", "Проценты" not in text)
 check("напоминание накануне", "TRIGGER:-PT15H" in text)
 check("строки не длиннее 75 байт", all(len(line.encode()) <= 75 for line in text.split("\r\n")))
 check("строки разделены CRLF", "\r\n" in text and "\n" not in text.replace("\r\n", ""))
-ilya.post("/api/homework/check", json={"hw_id": hws["Далеко"], "idx": 0, "answer": "12"})
+hand_in(ilya, hws["Далеко"], "12")
 check("сделанное ДЗ в файл не попадает", "Далеко" not in ilya.get("/api/calendar.ics").get_data(as_text=True))
 check("родителю — файл ребёнка с его именем", "Илья: Срок ДЗ" in mom.get("/api/calendar.ics").get_data(as_text=True).replace("\r\n ", ""))
 check("учителю — файл со сроками его классов", "9Б" in teacher.get("/api/calendar.ics").get_data(as_text=True).replace("\r\n ", ""))

@@ -15,11 +15,13 @@ function gbCell(c, col) {
   if (!c) return '<td class="g-none" title="Не для этого ученика">—</td>';
   if (c.pct == null) return `<td class="g-none" title="Оценка учителя">${gradeBadge(c.grade, c.manual)}</td>`;
   const marks = [], tips = [`${c.done} из ${c.total}`];
+  if (c.max) tips.push(`баллы: ${c.points} из ${c.max}`);
   if (c.grade) tips.unshift(`оценка ${c.grade}${c.manual ? ' (поставил учитель)' : ''}`);
   if (col.kind == 'hw') {
     if (c.missed) { marks.push('<span class="g-mark" aria-hidden="true">✖</span>'); tips.push('не сдано в срок') }
     if (c.late) { marks.push('<span class="g-mark" aria-hidden="true">⏰</span>'); tips.push('с опозданием') }
     if (c.pending) { marks.push('<span class="g-mark" aria-hidden="true">📝</span>'); tips.push('на проверке: ' + c.pending) }
+  } else if (c.pending) { marks.push('<span class="g-mark" aria-hidden="true">📝</span>'); tips.push('на проверке: ' + c.pending)
   } else if (c.absent) { marks.push('<span class="g-mark" aria-hidden="true">∅</span>'); tips.push('не отвечал') }
   const tip = tips.join(', ');
   return `<td class="${gbClass(c.pct)}" title="${esc(tip)}"><b>${c.pct}%</b>${marks.join('')}${c.grade ? ' ' + gradeBadge(c.grade, c.manual) : ''}<span class="sr-only"> (${esc(tip)})</span></td>`;

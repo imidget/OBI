@@ -23,7 +23,9 @@ from datetime import date, datetime, timedelta
 
 import accounts
 import grading
-from accounts import AccountError, MOSCOW, POINTS_ON_TIME, STUDENT
+import lessons
+import wallet
+from accounts import AccountError, MOSCOW, STUDENT
 from db import connect
 
 MAX_DAYS = 400
@@ -92,13 +94,17 @@ def _compute(cls, d1, d2, subject=None):
         columns.sort(key=lambda c: (c["day"], c["kind"], c["id"]))
 
         solved = {}
-        for r in conn.execute("SELECT s.user_id, s.hw_id, s.idx, s.pts FROM solved s JOIN users u ON u.id = s.user_id WHERE u.cls = ?", (cls,)):
-            solved.setdefault((r["user_id"], r["hw_id"]), []).append(r["pts"])
+        for r in conn.execute("SELECT s.user_id, s.hw_id, s.idx, s.pts, s.max_pts FROM solved s JOIN users u ON u.id = s.user_id WHERE u.cls = ?", (cls,)):
+            solved.setdefault((r["user_id"], r["hw_id"]), {})[r["idx"]] = (r["pts"], r["max_pts"])
         pending = {}
         for r in conn.execute("SELECT user_id, hw_id FROM submissions WHERE status = 'pending'"):
             pending[(r["user_id"], r["hw_id"])] = pending.get((r["user_id"], r["hw_id"]), 0) + 1
+        returned = {}
+        for r in conn.execute("SELECT user_id, hw_id FROM submissions WHERE status = 'returned'"):
+            returned[(r["user_id"], r["hw_id"])] = returned.get((r["user_id"], r["hw_id"]), 0) + 1
+        finished = {(r["user_id"], r["hw_id"]): r["at"] for r in conn.execute("SELECT * FROM hw_finished")}
         lesson_ans = {}
-        for r in conn.execute("SELECT user_id, lesson_id, idx, correct FROM lesson_answers"):
+        for r in conn.execute("SELECT user_id, lesson_id, idx, correct, mistakes, pts FROM lesson_answers"):
             lesson_ans.setdefault((r["user_id"], r["lesson_id"]), []).append(r)
         hw_rows = {h["id"]: h for h in hws}
         lesson_rows = {l["id"]: l for l in lessons_}
@@ -122,34 +128,39 @@ def _compute(cls, d1, d2, subject=None):
                     if c["tasks"] == 0:  # ДЗ без заданий: только ручная оценка, если учитель её поставил
                         cells.append({"done": 0, "total": 0, "pct": None, "grade": mg, "manual": True} if mg else None)
                         continue
-                    pts = solved.get((s["id"], c["id"]), [])
+                    pts = solved.get((s["id"], c["id"]), {})
+                    score, limit = wallet.homework_score(json.loads(h["tasks"]), pts)
                     done, total = min(len(pts), c["tasks"]), c["tasks"]
                     due, _ = accounts.personal_due(conn, h, s["id"])
-                    cell = {"done": done, "total": total, "pct": round(done / total * 100),
-                            "late": any(p < POINTS_ON_TIME for p in pts),
+                    at = finished.get((s["id"], c["id"]))
+                    cell = {"done": done, "total": total, "points": score, "max": limit, "pct": round(score / limit * 100),
+                            "late": any(m is None and p < 10 for p, m in pts.values()) or bool(due and (at or "")[:10] > due),
                             "pending": pending.get((s["id"], c["id"]), 0),
-                            "missed": bool(due) and date.fromisoformat(due) < today and done < total}
-                    cell.update(grading.homework_grade(done, total, cell["pending"], bool(due) and date.fromisoformat(due) < today,
-                                                       mg, sc_of(h["created_by"])))
+                            "missed": bool(due) and date.fromisoformat(due) < today and done < total and not at}
+                    cell.update(grading.homework_grade(score, limit, cell["pending"], bool(due) and date.fromisoformat(due) < today,
+                                                       mg, sc_of(h["created_by"]), bool(at), returned.get((s["id"], c["id"]), 0)))
                 else:
                     qs = lesson_qs[c["id"]]
-                    answers = lesson_ans.get((s["id"], c["id"]), [])
+                    tried = lesson_ans.get((s["id"], c["id"]), [])
+                    answers = [a for a in tried if a["idx"] < len(qs) and lessons.closed(a, qs[a["idx"]])]
                     graded = [i for i, q in enumerate(qs) if q["type"] != "text"]
+                    # урок считается по баллам: 3 за задачу с первого раза, 2 или 1 — после ошибок; развёрнутый ответ — сколько поставил учитель
+                    got_pts, max_pts = sum(lessons.points(a, qs[a["idx"]]) for a in answers), lessons.max_points(qs)
+                    waiting = sum(lessons.waits(a, qs[a["idx"]]) for a in answers)
                     if graded:
-                        done = sum(a["correct"] for a in answers if a["idx"] in graded)
-                        total = len(graded)
+                        done, total = sum(a["correct"] for a in answers if a["idx"] in graded), len(graded)
                     else:
                         done, total = len(answers), len(qs)
                     if not total:
                         cells.append(None)
                         continue
-                    cell = {"done": done, "total": total, "pct": round(done / total * 100),
-                            "answered": len(answers), "questions": len(qs), "absent": not answers}
-                    status = {"answered": len(answers), "total": len(qs), "graded": len(graded),
-                              "score": sum(a["correct"] for a in answers), "done": len(answers) >= len(qs)}
+                    cell = {"done": done, "total": total, "pct": round(got_pts / max_pts * 100) if max_pts else round(done / total * 100),
+                            "points": got_pts, "max": max_pts, "pending": waiting, "answered": len(answers), "questions": len(qs), "absent": not tried}
+                    status = {"answered": len(answers), "total": len(qs), "points": got_pts, "max": max_pts, "pending": waiting, "done": len(answers) >= len(qs)}
                     cell.update(grading.lesson_grade(status, manual_ls.get((c["id"], s["id"])), sc_of(lesson_rows[c["id"]]["created_by"])))
-                got += cell["done"]
-                need += cell["total"]
+                # итог — набранные баллы от возможных; старый урок без баллов весит как обычные задачи
+                got += cell["points"] if cell["max"] else cell["done"] * wallet.TASK_POINTS
+                need += cell["max"] or cell["total"] * wallet.TASK_POINTS
                 cells.append(cell)
             rows.append({"id": s["id"], "student": f"{s['surname']} {s['name']}", "cells": cells,
                          "total_pct": round(got / need * 100) if need else None,
@@ -241,6 +252,8 @@ def xlsx(teacher_row, cls, date_from=None, date_to=None, subject=None):
                     notes.append(f"на проверке: {val['pending']}")
             elif val.get("absent"):
                 notes.append("не отвечал")
+            elif val.get("pending"):
+                notes.append(f"на проверке: {val['pending']}")
             if val.get("grade"):
                 notes.insert(0, f"оценка {val['grade']}")
             if notes:

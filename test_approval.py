@@ -10,6 +10,7 @@ os.environ["OPERATOR_PASSWORD"] = "test-password-123"
 os.environ["ADMIN_PASSWORD"] = "admin-password-long-1"
 
 import server  # noqa: E402
+from testkit import hand_in  # noqa: E402
 
 server.accounts.check_class_code = lambda cls, code: None  # код класса проверяет test_roster.py
 passed = failed = 0
@@ -93,7 +94,7 @@ flags = lambda c: [c.get(f"/api/check/hw/{hw}").get_json()["hw"]["can_edit"], c.
                    c.get("/api/topics?cls=9А").get_json()["topics"][0]["can_edit"]]
 check("странице сообщается, что своё, а что чужое", flags(maria) == [True] * 3 and flags(anna) == [False] * 3, (flags(maria), flags(anna)))
 check("ученику эта пометка не нужна", "can_edit" not in str(ilya.get("/api/topics").get_json()) + str(ilya.get("/api/lessons").get_json()))
-ilya.post("/api/homework/submit", json={"hw_id": hw, "idx": 1, "answer": "Потому"})
+hand_in(ilya, hw, "2", "Потому")
 check("проверить ответ может любой учитель класса", anna.post("/api/submissions/review", json={"student_id": ilya_id, "hw_id": hw, "idx": 1, "accept": True}).get_json()["ok"])
 check("автор меняет своё", maria.post(f"/api/homework/{hw}/edit", json={"title": "Дроби 2"}).get_json()["ok"] and maria.post(f"/api/topics/{topic}", json={"summary": "x"}).get_json()["ok"])
 
