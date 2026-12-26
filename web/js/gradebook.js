@@ -46,7 +46,7 @@ async function renderGradebook() {
 <tfoot><tr><th scope="row" class="gb-name">Среднее</th>${r.averages.map(a => `<td><b>${a ?? '—'}${a == null ? '' : '%'}</b></td>`).join('')}<td><b>${r.class_pct ?? '—'}${r.class_pct == null ? '' : '%'}</b></td><td><b>${fmtAvg(r.class_grade)}</b></td></tr></tfoot>
 </table></div>
 <div class="gb-legend"><span><i class="g-good"></i>80–100%</span><span><i class="g-mid"></i>50–79%</span><span><i class="g-bad"></i>меньше 50%</span><span>✖ не сдано в срок</span><span>⏰ с опозданием</span><span>📝 ответ на проверке</span><span>∅ не отвечал на уроке</span><span>— не для этого ученика</span><span><span class="grade g4">4</span> оценка по проценту</span><span><span class="grade g4">4<sup>✎</sup></span> поставил учитель</span></div>
-<p class="meta">ДЗ — процент решённых заданий (развёрнутый ответ считается, когда вы его приняли). Урок — процент верных ответов. Итого — всё сделанное за период из всех заданий. Оценка ставится сама по проценту (пороги — в «Настройках»), когда работа закончена, или её ставите вы в «Проверке». Наведите на ячейку, чтобы увидеть подробности.</p>`;
+<p class="meta">ДЗ и урок — сколько процентов баллов набрано от возможных (развёрнутый ответ считается, когда вы его проверили). Итого — все набранные за период баллы от возможных. Оценка ставится сама по этому проценту (пороги — в «Настройках»), когда работа закончена, или её ставите вы в «Проверке». Наведите на ячейку, чтобы увидеть подробности.</p>`;
   gbSection.innerHTML = `<h1>Журнал</h1>
 <div class="card" style="margin-bottom:14px"><div class="gb-controls">
 <label>Класс <select class="fld" id="gbcls">${myClasses.map(c => `<option${c == gbCls ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></label>

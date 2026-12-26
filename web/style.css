@@ -1,15 +1,18 @@
-:root{--bg:#f3f5f1;--card:#fff;--ink:#2f3a36;--mute:#6d7a74;--line:#dfe5df;--sage:#7d9a86;--sage-d:#4f6b5a;--sky:#a9c4d1;--sand:#e9dfcc;--rose:#d9b8b0;--ok:#6f9a7c;--bad:#c48a82;
+/* Шрифты. Заголовки — «Vektor Serif» (это Lora SemiBold, лицензия OFL — см. fonts/OFL.txt), лежит на нашем сервере,
+   поэтому выглядит одинаково на всех устройствах. Основной текст — системный шрифт устройства: быстро и привычно. */
+@font-face{font-family:"Vektor Serif";src:url(fonts/vektor-serif-600.woff) format("woff");font-weight:500 700;font-style:normal;font-display:swap}
+:root{--serif:"Vektor Serif",Georgia,"Times New Roman",serif;--sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Inter","Helvetica Neue",Arial,system-ui,sans-serif;--bg:#f3f5f1;--card:#fff;--ink:#2f3a36;--mute:#6d7a74;--line:#dfe5df;--sage:#7d9a86;--sage-d:#4f6b5a;--sky:#a9c4d1;--sand:#e9dfcc;--rose:#d9b8b0;--ok:#6f9a7c;--bad:#c48a82;
 box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#1f2623;--card:#28312d;--ink:#e6ece8;--mute:#9aa8a1;--line:#38433e;--sage:#8fb09b;--sage-d:#a8c7b3;--sky:#4b6672;--sand:#4a4637;--rose:#5d4742}}
 :root[data-theme="dark"]{--bg:#1f2623;--card:#28312d;--ink:#e6ece8;--mute:#9aa8a1;--line:#38433e;--sage:#8fb09b;--sage-d:#a8c7b3;--sky:#4b6672;--sand:#4a4637;--rose:#5d4742}
 html{scroll-padding-top:env(safe-area-inset-top,0px)}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Nunito","Segoe UI",system-ui,sans-serif;display:flex;min-height:100vh}
-h1,h2,h3{font-family:"Lora",Georgia,serif;font-weight:600;line-height:1.25;margin:0 0 .5em}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 var(--sans);display:flex;min-height:100vh}
+h1,h2,h3{font-family:var(--serif);font-weight:600;line-height:1.25;margin:0 0 .5em}
 nav{width:230px;flex:none;background:var(--card);border-right:1px solid var(--line);padding:20px 12px;position:sticky;top:0;height:100vh;overflow:auto}
-nav .logo{font:600 20px Lora,Georgia,serif;padding:4px 12px 16px}
+nav .logo{font:600 20px var(--serif);padding:4px 12px 16px}
 nav button{display:flex;gap:10px;align-items:center;width:100%;text-align:left;background:none;border:0;color:var(--ink);padding:9px 12px;border-radius:10px;font:inherit;font-size:15px;cursor:pointer}
-nav button:hover{background:var(--bg)}
+@media (hover:hover) and (pointer:fine){nav button:hover{background:var(--bg)}}
 nav button.on{background:var(--sage);color:#fff}
 nav .sep{height:1px;background:var(--line);margin:10px 12px}
 nav button:focus-visible,.btn:focus-visible,input:focus-visible,.opt:focus-visible{outline:2px solid var(--sage-d);outline-offset:2px}
@@ -18,7 +21,7 @@ section{display:none}section.on{display:block}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px}
 .card p{margin:.3em 0 0;color:var(--mute);font-size:14.5px}
-.go{cursor:pointer}.go:hover{border-color:var(--sage)}
+.go{cursor:pointer}@media (hover:hover) and (pointer:fine){.go:hover{border-color:var(--sage)}}
 .btn{background:var(--sage-d);color:#fff;border:0;border-radius:999px;padding:10px 20px;font:inherit;font-weight:600;cursor:pointer}
 .btn.alt{background:var(--sand);color:var(--ink)}
 .bar{height:8px;background:var(--line);border-radius:9px;overflow:hidden;margin:10px 0}
@@ -49,7 +52,6 @@ body.auth #auth{display:grid}
 .fld:focus-visible{outline:2px solid var(--sage-d);outline-offset:2px}
 table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:10px 6px;border-bottom:1px solid var(--line)}
 @media(max-width:760px){body{flex-direction:column}nav{width:100%;height:auto;position:static;display:flex;overflow-x:auto;padding:8px;border-right:0;border-bottom:1px solid var(--line)}nav .logo,nav .sep{display:none}nav button{white-space:nowrap;width:auto}}
-@media (prefers-reduced-motion:no-preference){section.on{animation:f .3s}@keyframes f{from{opacity:0}to{opacity:1}}}
 
 /* ---------- Доработки 22.12 ---------- */
 /* Поле ввода в строке с кнопкой может сжиматься — иначе на телефоне кнопка уезжает за экран */
@@ -93,7 +95,7 @@ main{margin:0 auto}
   nav{position:fixed;top:0;left:0;right:auto;z-index:25;height:100vh;height:100dvh;
       width:min(max(50vw,260px),calc(100vw - 56px));overflow-y:auto;display:block;
       border-left:0;border-bottom:0;border-right:1px solid var(--line);box-shadow:8px 0 28px rgba(0,0,0,.18);
-      padding:16px 12px;transform:translateX(-105%);visibility:hidden;transition:transform .25s ease,visibility .25s}
+      padding:16px 12px;transform:translateX(-105%);visibility:hidden;transition:transform .3s cubic-bezier(.32,.72,0,1),visibility .3s}
   body.nav-open nav{transform:none;visibility:visible}
   nav .logo,nav .sep{display:block}
   nav .navtop .logo{padding:4px 8px 12px}
@@ -123,7 +125,8 @@ main{margin:0 auto}
   body #chat-toggle{bottom:84px} /* кнопка бота — над нижней панелью */
 }
 #menubtn:focus-visible,nav .navclose:focus-visible,#tabbar button:focus-visible{outline:2px solid var(--sage-d);outline-offset:2px}
-@media (prefers-reduced-motion:reduce){nav{transition:none}}
+/* «Уменьшить движение»: меню на телефоне не выезжает, а плавно проявляется */
+@media (prefers-reduced-motion:reduce) and (max-width:640px){nav{transition:opacity .2s ease,visibility .2s;transform:none!important;opacity:0}body.nav-open nav{opacity:1}}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]) #menubtn{color:#1f2623}}
 :root[data-theme="dark"] #menubtn{color:#1f2623}
 
@@ -136,10 +139,10 @@ main{margin:0 auto}
 .dash-stack{display:flex;flex-direction:column;gap:14px;margin-top:18px}
 .tile{cursor:pointer}
 .tile h3{font-size:16px;white-space:nowrap}
-.tile .big{font:600 28px/1.1 Lora,Georgia,serif;color:var(--ink);margin:4px 0}
+.tile .big{font:600 28px/1.1 var(--serif);color:var(--ink);margin:4px 0}
 .list-row{display:flex;gap:12px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--line)}
 .list-row:last-child{border-bottom:0}
-.list-row.go:hover{background:var(--bg);border-radius:10px}
+@media (hover:hover) and (pointer:fine){.list-row.go:hover{background:var(--bg);border-radius:10px}}
 .list-row .grow{flex:1;min-width:0}
 .list-row .meta{color:var(--mute);font-size:13px}
 .soon{color:var(--bad);font-weight:700}
@@ -150,20 +153,6 @@ main{margin:0 auto}
 .empty p{margin:0 auto 14px;max-width:420px}
 
 /* Иконка перед заголовком раздела (остаётся, даже когда раздел перерисовывается) */
-section#lesson h1:first-of-type::before{content:"📖";margin-right:.4em;font-size:.85em}
-section#rating h1:first-of-type::before{content:"🏆";margin-right:.4em;font-size:.85em}
-section#review h1:first-of-type::before{content:"🔁";margin-right:.4em;font-size:.85em}
-section#theory h1:first-of-type::before{content:"📘";margin-right:.4em;font-size:.85em}
-section#practice h1:first-of-type::before{content:"🎯";margin-right:.4em;font-size:.85em}
-section#courses h1:first-of-type::before{content:"🎓";margin-right:.4em;font-size:.85em}
-section#homework h1:first-of-type::before{content:"📚";margin-right:.4em;font-size:.85em}
-section#chat h1:first-of-type::before{content:"💬";margin-right:.4em;font-size:.85em}
-section#motivation h1:first-of-type::before{content:"🔥";margin-right:.4em;font-size:.85em}
-section#gifts h1:first-of-type::before{content:"🎁";margin-right:.4em;font-size:.85em}
-section#favs h1:first-of-type::before{content:"⭐";margin-right:.4em;font-size:.85em}
-section#settings h1:first-of-type::before{content:"⚙️";margin-right:.4em;font-size:.85em}
-section#profile h1:first-of-type::before{content:"👤";margin-right:.4em;font-size:.85em}
-section#students h1:first-of-type::before{content:"👥";margin-right:.4em;font-size:.85em}
 
 a.btn{text-decoration:none;display:inline-block}
 
@@ -224,9 +213,7 @@ table.gb{border-collapse:separate;border-spacing:0;width:max-content;min-width:1
 .live-opt.right .lo-bar i{background:var(--ok)}
 .live-table td{min-width:34px}
 .lm-ok{color:var(--ok);font-weight:700}.lm-bad{color:var(--bad);font-weight:700}.lm-none{color:var(--mute)}
-.live-dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--ok);margin-right:4px;animation:livepulse 1.6s infinite}
-@keyframes livepulse{50%{opacity:.25}}
-@media (prefers-reduced-motion:reduce){.live-dot{animation:none}}
+.live-dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--ok);margin-right:4px;box-shadow:0 0 0 3px color-mix(in srgb,var(--ok) 22%,transparent)}
 /* Режим проектора: крупно, без имён */
 #lesson:fullscreen{background:var(--bg);padding:28px;overflow:auto}
 .live.projector{font-size:20px}
@@ -253,7 +240,7 @@ table.gb{border-collapse:separate;border-spacing:0;width:max-content;min-width:1
 math{font-family:"STIX Two Math","Cambria Math","Latin Modern Math",math,serif}
 .mathbar{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin:6px 0 4px}
 .mathbar button{min-width:34px;height:32px;padding:0 8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit;font-size:15px;cursor:pointer}
-.mathbar button:hover{background:var(--card);border-color:var(--sage)}
+@media (hover:hover) and (pointer:fine){.mathbar button:hover{background:var(--card);border-color:var(--sage)}}
 .mathbar button:focus-visible{outline:2px solid var(--sage-d);outline-offset:1px}
 .mathhint{font-size:12px;color:var(--mute);margin-left:6px}
 .mathprev{margin:-2px 0 8px;padding:6px 10px;border-radius:10px;background:var(--bg);color:var(--ink);white-space:pre-wrap}
@@ -270,7 +257,9 @@ math{font-family:"STIX Two Math","Cambria Math","Latin Modern Math",math,serif}
 .note li{margin:3px 0}
 .note mark{background:#fff2a8;color:#2b2b2b;padding:0 3px;border-radius:4px}
 .note-rule{border-left:4px solid var(--sage-d);background:color-mix(in srgb,var(--sky) 30%,var(--card));padding:10px 14px;border-radius:0 12px 12px 0;margin:0 0 12px}
-.note-rule::before{content:"📌 Правило";display:block;font-size:13px;font-weight:700;color:var(--sage-d);margin-bottom:4px}
+.note-rule{position:relative}
+.note-rule::before{content:"Правило";display:block;padding-left:20px;font-size:13px;font-weight:700;color:var(--sage-d);margin-bottom:4px}
+.note-rule::after{content:"";position:absolute;left:14px;top:13px;width:15px;height:15px;background:var(--sage-d);--pin:url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 256 256%22%3E%3Cpath d=%22M229.66,98.34,172.39,155.8c11.46,22.93-1.72,45.86-10.11,57a8,8,0,0,1-12,.83L42.34,105.76A8,8,0,0,1,43,93.85c29.65-23.92,57.4-10,57.4-10l57.27-57.46a8,8,0,0,1,11.31,0L229.66,87A8,8,0,0,1,229.66,98.34Z%22 opacity=%220.2%22%3E%3C/path%3E%3Cpath d=%22M235.32,81.37,174.63,20.69a16,16,0,0,0-22.63,0L98.37,74.49c-10.66-3.34-35-7.37-60.4,13.14a16,16,0,0,0-1.29,23.78L85,159.71,42.34,202.34a8,8,0,0,0,11.32,11.32L96.29,171l48.29,48.29A16,16,0,0,0,155.9,224c.38,0,.75,0,1.13,0a15.93,15.93,0,0,0,11.64-6.33c19.64-26.1,17.75-47.32,13.19-60L235.33,104A16,16,0,0,0,235.32,81.37ZM224,92.69h0l-57.27,57.46a8,8,0,0,0-1.49,9.22c9.46,18.93-1.8,38.59-9.34,48.62L48,100.08c12.08-9.74,23.64-12.31,32.48-12.31A40.13,40.13,0,0,1,96.81,91a8,8,0,0,0,9.25-1.51L163.32,32,224,92.68Z%22%3E%3C/path%3E%3C/svg%3E");-webkit-mask:var(--pin) center/contain no-repeat;mask:var(--pin) center/contain no-repeat}
 .note-hr{border:0;border-top:1px dashed var(--line);margin:14px 0}
 .mathprev.rich{white-space:normal;padding:10px 14px;max-height:420px;overflow:auto}
 .fmtbar{margin-bottom:2px}
@@ -287,7 +276,7 @@ math{font-family:"STIX Two Math","Cambria Math","Latin Modern Math",math,serif}
 .subj-hints{display:flex;flex-wrap:wrap;gap:6px;margin:-4px 0 10px}
 .subj-hints:empty{display:none}
 .subj-hints button{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:999px;padding:5px 12px;font:inherit;font-size:14px;cursor:pointer}
-.subj-hints button:hover,.subj-hints button:focus-visible{border-color:var(--sage-d);background:var(--bg)}
+.subj-hints button:focus-visible{border-color:var(--sage-d);background:var(--bg)}@media (hover:hover) and (pointer:fine){.subj-hints button:hover{border-color:var(--sage-d);background:var(--bg)}}
 .subj-hints .meta{flex-basis:100%;font-size:13px}
 .tag.subj{background:var(--sage-d);color:var(--card)}
 
@@ -325,7 +314,7 @@ body.auth #bellbtn,body.auth #bellpanel{display:none}
 #bellpanel .bell-head .btn{padding:6px 10px;font-size:13px}
 .bell-item{display:flex;gap:10px;align-items:flex-start;padding:10px 14px;border-bottom:1px solid var(--line);cursor:pointer;color:var(--mute)}
 .bell-item:last-child{border-bottom:0}
-.bell-item:hover,.bell-item:focus-visible{background:var(--bg);outline:none}
+.bell-item:focus-visible{background:var(--bg);outline:none}
 .bell-item.new{color:var(--ink)}
 .bell-item .grow{flex:1;min-width:0;overflow-wrap:anywhere}
 .bell-item .meta{font-size:12px;margin-top:2px}
@@ -345,7 +334,7 @@ body:not(.auth) main section > :first-child{padding-right:56px}
   display:flex;flex-direction:column;align-items:stretch;gap:3px;text-align:left;font:inherit;cursor:pointer;min-width:0;overflow:hidden}
 .cal-cell.empty{border:0;background:none;cursor:default}
 .cal-cell.past{background:var(--bg)}
-.cal-cell:hover{border-color:var(--sage-d)}
+@media (hover:hover) and (pointer:fine){.cal-cell:hover{border-color:var(--sage-d)}}
 .cal-cell:focus-visible{outline:2px solid var(--sage-d);outline-offset:1px}
 .cal-cell.sel{border:2px solid var(--sage-d);padding:4px}
 .cal-num{font-size:13px;font-weight:600}
@@ -382,19 +371,237 @@ body:not(.auth) main section > :first-child{padding-right:56px}
   .cal-head h2{font-size:19px}
 }
 
-/* Код класса и список из Excel (roster.js) */
-.card .classcode{font:600 26px/1.3 ui-monospace,Menlo,monospace;color:var(--ink);letter-spacing:.06em;margin:8px 0;user-select:all}
+/* ======================================================================
+   Оформление по правилам дизайн-инженерии (Emil Kowalski, skills-main).
+   Цвета и расположение прежние. Главное:
+   - вместо сплошных серых рамок — полупрозрачные тени и тонкие линии;
+   - всё, на что нажимают, отвечает сразу при нажатии (scale 0.97 за 160 мс);
+   - наведение — только на компьютере с мышью (на телефоне оно «залипает» после касания);
+   - анимаций мало: нет анимации при переключении разделов, при наведении ничего не прыгает;
+   - на телефоне: нет серой вспышки при касании, поля не увеличивают страницу, нижняя панель полупрозрачная.
+   ====================================================================== */
+:root{
+  --ease-out:cubic-bezier(.23,1,.32,1);       /* появление и отклик на нажатие */
+  --ease-drawer:cubic-bezier(.32,.72,0,1);    /* выезжающие панели */
+  --hair:color-mix(in srgb,var(--ink) 10%,transparent);
+  --hair-soft:color-mix(in srgb,var(--ink) 7%,transparent);
+  --ring:0 0 0 1px var(--hair);
+  --shadow-sm:0 0 0 1px var(--hair),0 1px 2px rgba(31,42,38,.05);
+  --shadow:0 0 0 1px var(--hair),0 1px 2px rgba(31,42,38,.06),0 8px 24px -12px rgba(31,42,38,.16);
+  --shadow-lg:0 0 0 1px var(--hair),0 2px 6px rgba(31,42,38,.08),0 24px 48px -16px rgba(31,42,38,.24);
+  --focus:0 0 0 3px color-mix(in srgb,var(--sage-d) 28%,transparent);
+}
+:root[data-theme="dark"]{--hair:color-mix(in srgb,var(--ink) 12%,transparent);--hair-soft:color-mix(in srgb,var(--ink) 8%,transparent);
+  --shadow-sm:0 0 0 1px var(--hair),0 1px 2px rgba(0,0,0,.3);--shadow:0 0 0 1px var(--hair),0 1px 2px rgba(0,0,0,.3),0 10px 28px -12px rgba(0,0,0,.6);
+  --shadow-lg:0 0 0 1px var(--hair),0 2px 6px rgba(0,0,0,.35),0 24px 48px -16px rgba(0,0,0,.7)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--hair:color-mix(in srgb,var(--ink) 12%,transparent);--hair-soft:color-mix(in srgb,var(--ink) 8%,transparent);
+  --shadow-sm:0 0 0 1px var(--hair),0 1px 2px rgba(0,0,0,.3);--shadow:0 0 0 1px var(--hair),0 1px 2px rgba(0,0,0,.3),0 10px 28px -12px rgba(0,0,0,.6);
+  --shadow-lg:0 0 0 1px var(--hair),0 2px 6px rgba(0,0,0,.35),0 24px 48px -16px rgba(0,0,0,.7)}}
+
+/* системные элементы (списки, календарь в поле даты, полосы прокрутки) — в цвет темы */
+:root{color-scheme:light}
+:root[data-theme="dark"]{color-scheme:dark}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark}}
+
+/* ---------- Телефон: чтобы сайт ощущался как приложение ---------- */
+html{-webkit-tap-highlight-color:transparent;-webkit-text-size-adjust:100%}
+button,a,[role="button"],label,summary,select{touch-action:manipulation}
+button,.btn,#tabbar button,nav button,.tabs button,.cal-cell,.grade-pick .btn{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+/* iPhone увеличивает страницу, если шрифт в поле меньше 16px */
+@media (pointer:coarse){input,textarea,select{font-size:max(16px,1em)}}
+/* прокрутка внутри окошек не утаскивает всю страницу */
+#bellpanel,.chat,.gb-wrap,nav,.mathprev.rich{overscroll-behavior:contain}
+
+/* ---------- Текст ---------- */
+body{-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;text-rendering:optimizeLegibility}
+h1{font-size:clamp(28px,3.2vw,34px);letter-spacing:-.02em;line-height:1.12}
+h2{letter-spacing:-.012em;line-height:1.2}
+h3{letter-spacing:-.006em}
+.meta,.tag,.cal-wd,.gb-kind,.gb-date,.bell-item .meta,#tabbar button{letter-spacing:.01em}   /* мелкий текст — чуть свободнее */
+::selection{background:color-mix(in srgb,var(--sage) 35%,transparent)}
+.tile .big,.grade,.gb,.rank,.chk-sum,.cal-num,.badge,.pcode,table,.bar+*{font-variant-numeric:tabular-nums lining-nums}
+
+/* ---------- Карточки: тень-кольцо вместо сплошной серой рамки ---------- */
+.card{border-color:transparent;box-shadow:var(--shadow-sm)}
+.card h3{margin-bottom:.35em}
+.tile .big{font-size:32px;letter-spacing:-.015em;margin:6px 0 4px}
+.tile h3{margin-bottom:.2em}
+#auth .card{box-shadow:var(--shadow);padding:28px 26px 22px;border-radius:20px}
+#auth h1{margin-bottom:.35em}
+.gb-wrap{border-color:transparent;box-shadow:var(--shadow-sm)}
+#bellpanel{border-color:transparent;box-shadow:var(--shadow-lg)}
+#bellbtn{border-color:transparent;box-shadow:var(--shadow)}
+.cal-cell{border-color:var(--hair)}
+
+/* Линии-разделители — полупрозрачные */
+.list-row,.rank,td,th,.gb th,.gb td,#bellpanel .bell-head,.bell-item{border-color:var(--hair-soft)}
+nav{border-right-color:var(--hair)}
+nav .sep{background:var(--hair)}
+.list-row.go{margin:0 -10px;padding:10px}
+
+/* ---------- Нажатие: мгновенный отклик ---------- */
+.btn,.opt,.go,.tile,.cal-cell,#bellbtn,#menubtn,#tabbar button,nav button,.tabs button,.mathbar button,.subj-hints button,.fav{
+  transition:transform 160ms var(--ease-out),background-color 150ms ease,border-color 150ms ease,box-shadow 150ms ease,color 150ms ease}
+.btn:active:not(:disabled),#bellbtn:active,#menubtn:active,.mathbar button:active,.subj-hints button:active,.fav:active,.grade-pick .btn:active{transform:scale(.97)}
+.card.go:active,.tile:active,.opt:active,.cal-cell:not(.empty):active{transform:scale(.99)}   /* широкие — едва заметно */
+#tabbar button:active,nav button:active,.tabs button:active{transform:scale(.97)}
+.list-row.go:active,.bell-item:active{background:color-mix(in srgb,var(--sage) 14%,transparent);border-radius:12px}
+
+/* ---------- Кнопки и поля ---------- */
+.btn{min-height:42px;line-height:1.35;box-shadow:0 1px 2px rgba(31,42,38,.14),inset 0 1px 0 rgba(255,255,255,.12)}
+.btn.alt{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 7%,transparent)}
+.btn:disabled{box-shadow:none}
+.btn:focus-visible{outline:2px solid var(--sage-d);outline-offset:2px}
+input[type=text],.fld,#auth input{border-color:var(--hair)}
+input[type=text]:focus,.fld:focus,#auth input:focus{outline:none;border-color:var(--sage-d);box-shadow:var(--focus)}
+input::placeholder,textarea::placeholder{color:color-mix(in srgb,var(--mute) 80%,transparent)}
+.opt{border-color:var(--hair)}
+
+/* Метки и полоски */
+.tag{font-weight:500;line-height:1.6}
+.tag.subj{font-weight:600}
+.bar{height:6px;background:color-mix(in srgb,var(--ink) 11%,transparent)}
+.bar i{border-radius:9px}
+.grade{box-shadow:inset 0 -1px 0 rgba(0,0,0,.12)}
+
+/* Меню и переключатели */
+nav .logo{letter-spacing:-.012em}
+nav button.on{box-shadow:0 1px 2px rgba(31,42,38,.12)}
+.tabs{background:color-mix(in srgb,var(--ink) 5%,transparent)}
+.tabs button.on{box-shadow:var(--shadow-sm);font-weight:600}
+
+/* Чат и ответы */
+.msg{border-radius:16px 16px 16px 6px}
+.msg.me{border-radius:16px 16px 6px 16px}
+.chk-answer{background:color-mix(in srgb,var(--ink) 4%,var(--card));box-shadow:inset 0 0 0 1px var(--hair-soft)}
+.crumbs button{text-underline-offset:3px;text-decoration-thickness:1px}
+.gb thead th{background:color-mix(in srgb,var(--ink) 3%,var(--card))}
+.empty .ei{font-size:44px;margin-bottom:10px}
+
+/* ---------- Наведение — только мышью ---------- */
+@media (hover:hover) and (pointer:fine){
+  .card.go:hover,.tile:hover{box-shadow:0 0 0 1px color-mix(in srgb,var(--sage) 60%,transparent),0 1px 2px rgba(31,42,38,.06)}
+  .list-row.go:hover{background:color-mix(in srgb,var(--sage) 9%,transparent);border-radius:12px;border-bottom-color:transparent}
+  .btn:hover:not(:disabled){background:color-mix(in srgb,var(--sage-d) 90%,#000)}
+  .btn.alt:hover:not(:disabled){background:color-mix(in srgb,var(--sand) 92%,var(--ink))}
+  nav button:hover{background:color-mix(in srgb,var(--sage) 10%,transparent)}
+  nav button.on:hover{background:var(--sage)}
+  input[type=text]:hover:not(:focus),.fld:hover:not(:focus),#auth input:hover:not(:focus){border-color:color-mix(in srgb,var(--ink) 18%,transparent)}
+  .opt:hover{border-color:var(--sage)}
+  .crumbs button:hover{text-decoration-thickness:2px}
+  #bellbtn:hover{box-shadow:var(--shadow-lg)}
+  .bell-item:hover{background:color-mix(in srgb,var(--sage) 9%,transparent)}
+  .cal-cell:not(.empty):hover{border-color:var(--sage-d)}
+}
+/* тёмная тема: кнопка «светлая», при наведении её чуть притемняем к фону, а не к чёрному */
+:root[data-theme="dark"] .btn:hover:not(:disabled):not(.alt){background:color-mix(in srgb,var(--sage-d) 88%,var(--bg))}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .btn:hover:not(:disabled):not(.alt){background:color-mix(in srgb,var(--sage-d) 88%,var(--bg))}}
+
+/* ---------- Окно уведомлений появляется из колокольчика ---------- */
+#bellpanel{transform-origin:top right;transition:opacity 150ms var(--ease-out),transform 150ms var(--ease-out)}
+@starting-style{#bellpanel{opacity:0;transform:scale(.97) translateY(-4px)}}
+
+/* ---------- Телефон ---------- */
+@media (max-width:640px){
+  #menubtn{box-shadow:var(--shadow)}
+  nav{border-right-color:var(--hair);box-shadow:var(--shadow-lg)}
+  #navshade{background:rgba(20,28,25,.28);transition:opacity .3s var(--ease-drawer)}
+  /* нижняя панель полупрозрачная: страница видна под ней при прокрутке */
+  #tabbar{background:color-mix(in srgb,var(--card) 80%,transparent);-webkit-backdrop-filter:blur(18px) saturate(170%);backdrop-filter:blur(18px) saturate(170%);
+    border-top:0;box-shadow:0 -1px 0 var(--hair)}
+  #tabbar button.on{background:color-mix(in srgb,var(--sage) 14%,transparent);color:var(--sage-d)}
+}
+@media (max-width:640px) and (prefers-reduced-transparency:reduce){#tabbar{background:var(--card);-webkit-backdrop-filter:none;backdrop-filter:none}}
+
+/* Полосы прокрутки тоньше */
+*{scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--ink) 22%,transparent) transparent}
+
+/* «Уменьшить движение»: без сжатия и сдвигов, остаются только смены цвета */
+@media (prefers-reduced-motion:reduce){
+  .btn,.opt,.go,.tile,.cal-cell,#bellbtn,#menubtn,#tabbar button,nav button,.tabs button,.mathbar button,.subj-hints button,.fav,#bellpanel{transition:background-color 150ms ease,border-color 150ms ease,color 150ms ease,opacity 150ms ease}
+  .btn:active,.card.go:active,.tile:active,.opt:active,.cal-cell:active,#bellbtn:active,#menubtn:active,#tabbar button:active,nav button:active,.tabs button:active,.mathbar button:active,.subj-hints button:active,.fav:active{transform:none!important}
+  @starting-style{#bellpanel{transform:none}}
+}
+
+/* Иконки перед заголовками разделов (Phosphor Duotone) */
+main section > h1:first-of-type::before{display:inline-block;width:.9em;height:.9em;margin-right:.35em;vertical-align:-.1em;background:var(--sage-d);-webkit-mask:var(--h1-ic) center/contain no-repeat;mask:var(--h1-ic) center/contain no-repeat}
+section#lesson h1:first-of-type::before{content:"";--h1-ic:url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 256 256%22%3E%3Cpath d=%22M232,56V200H160a32,32,0,0,0-32,32,32,32,0,0,0-32-32H24V56H96a32,32,0,0,1,32,32,32,32,0,0,1,32-32Z%22 opacity=%220.2%22%3E%3C/path%3E%3Cpath d=%22M232,48H160a40,40,0,0,0-32,16A40,40,0,0,0,96,48H24a8,8,0,0,0-8,8V200a8,8,0,0,0,8,8H96a24,24,0,0,1,24,24,8,8,0,0,0,16,0,24,24,0,0,1,24-24h72a8,8,0,0,0,8-8V56A8,8,0,0,0,232,48ZM96,192H32V64H96a24,24,0,0,1,24,24V200A39.81,39.81,0,0,0,96,192Zm128,0H160a39.81,39.81,0,0,0-24,8V88a24,24,0,0,1,24-24h64Z%22%3E%3C/path%3E%3C/svg%3E")}
+section#rating h1:first-of-type::before{content:"";--h1-ic:url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 256 256%22%3E%3Cpath d=%22M200,48v63.1c0,39.7-31.75,72.6-71.45,72.9A72,72,0,0,1,56,112V48Z%22 opacity=%220.2%22%3E%3C/path%3E%3Cpath d=%22M232,64H208V48a8,8,0,0,0-8-8H56a8,8,0,0,0-8,8V64H24A16,16,0,0,0,8,80V96a40,40,0,0,0,40,40h3.65A80.13,80.13,0,0,0,120,191.61V216H96a8,8,0,0,0,0,16h64a8,8,0,0,0,0-16H136V191.58c31.94-3.23,58.44-25.64,68.08-55.58H208a40,40,0,0,0,40-40V80A16,16,0,0,0,232,64ZM48,120A24,24,0,0,1,24,96V80H48v32q0,4,.39,8Zm144-8.9c0,35.52-29,64.64-64,64.9a64,64,0,0,1-64-64V56H192ZM232,96a24,24,0,0,1-24,24h-.5a81.81,81.81,0,0,0,.5-8.9V80h24Z%22%3E%3C/path%3E%3C/svg%3E")}
+section#review h1:first-of-type::before{content:"";--h1-ic:url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 256 256%22%3E%3Cpath d=%22M216,128a88,88,0,1,1-88-88A88,88,0,0,1,216,128Z%22 opacity=%220.2%22%3E%3C/path%3E%3Cpath d=%22M224,48V96a8,8,0,0,1-8,8H168a8,8,0,0,1,0-16h28.69L182.06,73.37a79.56,79.56,0,0,0-56.13-23.43h-.45A79.52,79.52,0,0,0,69.59,72.71,8,8,0,0,1,58.41,61.27a96,96,0,0,1,135,.79L208,76.69V48a8,8,0,0,1,16,0ZM186.41,183.29a80,80,0,0,1-112.47-.66L59.31,168H88a8,8,0,0,0,0-16H40a8,8,0,0,0-8,8v48a8,8,0,0,0,16,0V179.31l14.63,14.63A95.43,95.43,0,0,0,130,222.06h.53a95.36,95.36,0,0,0,67.07-27.33,8,8,0,0,0-11.18-11.44Z%22%3E%3C/path%3E%3C/svg%3E")}
+section#theory h1:first-of-type::before{content:"";--h1-ic:url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 256 256%22%3E%3Cpath d=%22M208,32V192H72a24,24,0,0,0-24,24V56A24,24,0,0,1,72,32h40v96l32-24,32,24V32Z%22 opacity=%220.2%22%3E%3C/path%3E%3Cpath d=%22M208,24H72A32,32,0,0,0,40,56V224a8,8,0,0,0,8,8H192a8,8,0,0,0,0-16H56a16,16,0,0,1,16-16H208a8,8,0,0,0,8-8V32A8,8,0,0,0,208,24ZM120,40h48v72L148.79,97.6a8,8,0,0,0-9.6,0L120,112Zm80,144H72a31.82,31.82,0,0,0-16,4.29V56A16,16,0,0,1,72,40h32v88a8,8,0,0,0,12.8,6.4L144,114l27.21,20.4A8,8,0,0,0,176,136a8.1,8.1,0,0,0,3.58-.84A8,8,0,0,0,184,128V40h16Z%22%3E%3C/path%3E%3C/svg%3E")}
+section#practice h1:first-of-type::before{content:"";--h1-ic:url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 256 256%22%3E%3Cpath d=%22M176,128a48,48,0,1,1-48-48A48,48,0,0,1,176,128Z%22 opacity=%220.2%22%3E%3C/path%3E%3Cpath d=%22M221.87,83.16A104.1,104.1,0,1,1,195.67,49l22.67-22.68a8,8,0,0,1,11.32,11.32l-96,96a8,8,0,0,1-11.32-11.32l27.72-27.72a40,40,0,1,0,17.87,31.09,8,8,0,1,1,16-.9,56,56,0,1,1-22.38-41.65L184.3,60.39a87.88,87.88,0,1,0,23.13,29.67,8,8,0,0,1,14.44-6.9Z%22%3E%3C/path%3E%3C/svg%3E")}
+section#courses h1:first-of-type::before{content:"";--h1-ic:url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 256 256%22%3E%3Cpath d=%22M216,113.07v53.22a8,8,0,0,1-2,5.31c-11.3,12.59-38.9,36.4-86,36.4s-74.68-23.81-86-36.4a8,8,0,0,1-2-5.31V113.07L128,160Z%22 opacity=%220.2%22%3E%3C/path%3E%3Cpath d=%22M251.76,88.94l-120-64a8,8,0,0,0-7.52,0l-120,64a8,8,0,0,0,0,14.12L32,117.87v48.42a15.91,15.91,0,0,0,4.06,10.65C49.16,191.53,78.51,216,128,216a130,130,0,0,0,48-8.76V240a8,8,0,0,0,16,0V199.51a115.63,115.63,0,0,0,27.94-22.57A15.91,15.91,0,0,0,224,166.29V117.87l27.76-14.81a8,8,0,0,0,0-14.12ZM128,200c-43.27,0-68.72-21.14-80-33.71V126.4l76.24,40.66a8,8,0,0,0,7.52,0L176,143.47v46.34C163.4,195.69,147.52,200,128,200Zm80-33.75a97.83,97.83,0,0,1-16,14.25V134.93l16-8.53ZM188,118.94l-.22-.13-56-29.87a8,8,0,0,0-7.52,14.12L171,128l-43,22.93L25,96,128,41.07,231,96Z%22%3E%3C/path%3E%3C/svg%3E")}
+section#homework h1:first-of-type::before{content:"";--h1-ic:url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 256 256%22%3E%3Cpath d=%22M48,72h64V184H48ZM190.64,38.39a8,8,0,0,0-9.5-6.21l-46.81,10a8.07,8.07,0,0,0-6.15,9.57L139.79,107l62.46-13.42Z%22 opacity=%220.2%22%3E%3C/path%3E%3Cpath d=%22M231.65,194.55,198.46,36.75a16,16,0,0,0-19-12.39L132.65,34.42a16.08,16.08,0,0,0-12.3,19l33.19,157.8A16,16,0,0,0,169.16,224a16.25,16.25,0,0,0,3.38-.36l46.81-10.06A16.09,16.09,0,0,0,231.65,194.55ZM136,50.15c0-.06,0-.09,0-.09l46.8-10,3.33,15.87L139.33,66Zm6.62,31.47,46.82-10.05,3.34,15.9L146,97.53Zm6.64,31.57,46.82-10.06,13.3,63.24-46.82,10.06ZM216,197.94l-46.8,10-3.33-15.87L212.67,182,216,197.85C216,197.91,216,197.94,216,197.94ZM104,32H56A16,16,0,0,0,40,48V208a16,16,0,0,0,16,16h48a16,16,0,0,0,16-16V48A16,16,0,0,0,104,32ZM56,48h48V64H56Zm0,32h48v96H56Zm48,128H56V192h48v16Z%22%3E%3C/path%3E%3C/svg%3E")}
+section#chat h1:first-of-type::before{content:"";--h1-ic:url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 256 256%22%3E%3Cpath d=%22M224,128A96,96,0,0,1,79.93,211.11h0L42.54,223.58a8,8,0,0,1-10.12-10.12l12.47-37.39h0A96,96,0,1,1,224,128Z%22 opacity=%220.2%22%3E%3C/path%3E%3Cpath d=%22M128,24A104,104,0,0,0,36.18,176.88L24.83,210.93a16,16,0,0,0,20.24,20.24l34.05-11.35A104,104,0,1,0,128,24Zm0,192a87.87,87.87,0,0,1-44.06-11.81,8,8,0,0,0-4-1.08,7.85,7.85,0,0,0-2.53.42L40,216,52.47,178.6a8,8,0,0,0-.66-6.54A88,88,0,1,1,128,216Zm12-88a12,12,0,1,1-12-12A12,12,0,0,1,140,128Zm-44,0a12,12,0,1,1-12-12A12,12,0,0,1,96,128Zm88,0a12,12,0,1,1-12-12A12,12,0,0,1,184,128Z%22%3E%3C/path%3E%3C/svg%3E")}
+section#motivation h1:first-of-type::before{content:"";--h1-ic:url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 256 256%22%3E%3Cpath d=%22M208,144a80,80,0,0,1-160,0c0-30.57,14.42-58.26,31-80l33,32,26.27-72C159.86,41.92,208,88.15,208,144Z%22 opacity=%220.2%22%3E%3C/path%3E%3Cpath d=%22M183.89,153.34a57.6,57.6,0,0,1-46.56,46.55A8.75,8.75,0,0,1,136,200a8,8,0,0,1-1.32-15.89c16.57-2.79,30.63-16.85,33.44-33.45a8,8,0,0,1,15.78,2.68ZM216,144a88,88,0,0,1-176,0c0-27.92,11-56.47,32.66-84.85a8,8,0,0,1,11.93-.89l24.12,23.41,22-60.41a8,8,0,0,1,12.63-3.41C165.21,36,216,84.55,216,144Zm-16,0c0-46.09-35.79-85.92-58.21-106.33L119.52,98.74a8,8,0,0,1-13.09,3L80.06,76.16C64.09,99.21,56,122,56,144a72,72,0,0,0,144,0Z%22%3E%3C/path%3E%3C/svg%3E")}
+section#gifts h1:first-of-type::before{content:"";--h1-ic:url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 256 256%22%3E%3Cpath d=%22M208,128v72a8,8,0,0,1-8,8H56a8,8,0,0,1-8-8V128Z%22 opacity=%220.2%22%3E%3C/path%3E%3Cpath d=%22M216,72H180.92c.39-.33.79-.65,1.17-1A29.53,29.53,0,0,0,192,49.57,32.62,32.62,0,0,0,158.44,16,29.53,29.53,0,0,0,137,25.91a54.94,54.94,0,0,0-9,14.48,54.94,54.94,0,0,0-9-14.48A29.53,29.53,0,0,0,97.56,16,32.62,32.62,0,0,0,64,49.57,29.53,29.53,0,0,0,73.91,71c.38.33.78.65,1.17,1H40A16,16,0,0,0,24,88v32a16,16,0,0,0,16,16v64a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V136a16,16,0,0,0,16-16V88A16,16,0,0,0,216,72ZM149,36.51a13.69,13.69,0,0,1,10-4.5h.49A16.62,16.62,0,0,1,176,49.08a13.69,13.69,0,0,1-4.5,10c-9.49,8.4-25.24,11.36-35,12.4C137.7,60.89,141,45.5,149,36.51Zm-64.09.36A16.63,16.63,0,0,1,96.59,32h.49a13.69,13.69,0,0,1,10,4.5c8.39,9.48,11.35,25.2,12.39,34.92-9.72-1-25.44-4-34.92-12.39a13.69,13.69,0,0,1-4.5-10A16.6,16.6,0,0,1,84.87,36.87ZM40,88h80v32H40Zm16,48h64v64H56Zm144,64H136V136h64Zm16-80H136V88h80v32Z%22%3E%3C/path%3E%3C/svg%3E")}
+section#favs h1:first-of-type::before{content:"";--h1-ic:url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 256 256%22%3E%3Cpath d=%22M229.06,108.79l-48.7,42,14.88,62.79a8.4,8.4,0,0,1-12.52,9.17L128,189.09,73.28,222.74a8.4,8.4,0,0,1-12.52-9.17l14.88-62.79-48.7-42A8.46,8.46,0,0,1,31.73,94L95.64,88.8l24.62-59.6a8.36,8.36,0,0,1,15.48,0l24.62,59.6L224.27,94A8.46,8.46,0,0,1,229.06,108.79Z%22 opacity=%220.2%22%3E%3C/path%3E%3Cpath d=%22M239.18,97.26A16.38,16.38,0,0,0,224.92,86l-59-4.76L143.14,26.15a16.36,16.36,0,0,0-30.27,0L90.11,81.23,31.08,86a16.46,16.46,0,0,0-9.37,28.86l45,38.83L53,211.75a16.38,16.38,0,0,0,24.5,17.82L128,198.49l50.53,31.08A16.4,16.4,0,0,0,203,211.75l-13.76-58.07,45-38.83A16.43,16.43,0,0,0,239.18,97.26Zm-15.34,5.47-48.7,42a8,8,0,0,0-2.56,7.91l14.88,62.8a.37.37,0,0,1-.17.48c-.18.14-.23.11-.38,0l-54.72-33.65a8,8,0,0,0-8.38,0L69.09,215.94c-.15.09-.19.12-.38,0a.37.37,0,0,1-.17-.48l14.88-62.8a8,8,0,0,0-2.56-7.91l-48.7-42c-.12-.1-.23-.19-.13-.5s.18-.27.33-.29l63.92-5.16A8,8,0,0,0,103,91.86l24.62-59.61c.08-.17.11-.25.35-.25s.27.08.35.25L153,91.86a8,8,0,0,0,6.75,4.92l63.92,5.16c.15,0,.24,0,.33.29S224,102.63,223.84,102.73Z%22%3E%3C/path%3E%3C/svg%3E")}
+section#settings h1:first-of-type::before{content:"";--h1-ic:url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 256 256%22%3E%3Cpath d=%22M230.1,108.76,198.25,90.62c-.64-1.16-1.31-2.29-2-3.41l-.12-36A104.61,104.61,0,0,0,162,32L130,49.89c-1.34,0-2.69,0-4,0L94,32A104.58,104.58,0,0,0,59.89,51.25l-.16,36c-.7,1.12-1.37,2.26-2,3.41l-31.84,18.1a99.15,99.15,0,0,0,0,38.46l31.85,18.14c.64,1.16,1.31,2.29,2,3.41l.12,36A104.61,104.61,0,0,0,94,224l32-17.87c1.34,0,2.69,0,4,0L162,224a104.58,104.58,0,0,0,34.08-19.25l.16-36c.7-1.12,1.37-2.26,2-3.41l31.84-18.1A99.15,99.15,0,0,0,230.1,108.76ZM128,168a40,40,0,1,1,40-40A40,40,0,0,1,128,168Z%22 opacity=%220.2%22%3E%3C/path%3E%3Cpath d=%22M128,80a48,48,0,1,0,48,48A48.05,48.05,0,0,0,128,80Zm0,80a32,32,0,1,1,32-32A32,32,0,0,1,128,160Zm109.94-52.79a8,8,0,0,0-3.89-5.4l-29.83-17-.12-33.62a8,8,0,0,0-2.83-6.08,111.91,111.91,0,0,0-36.72-20.67,8,8,0,0,0-6.46.59L128,41.85,97.88,25a8,8,0,0,0-6.47-.6A111.92,111.92,0,0,0,54.73,45.15a8,8,0,0,0-2.83,6.07l-.15,33.65-29.83,17a8,8,0,0,0-3.89,5.4,106.47,106.47,0,0,0,0,41.56,8,8,0,0,0,3.89,5.4l29.83,17,.12,33.63a8,8,0,0,0,2.83,6.08,111.91,111.91,0,0,0,36.72,20.67,8,8,0,0,0,6.46-.59L128,214.15,158.12,231a7.91,7.91,0,0,0,3.9,1,8.09,8.09,0,0,0,2.57-.42,112.1,112.1,0,0,0,36.68-20.73,8,8,0,0,0,2.83-6.07l.15-33.65,29.83-17a8,8,0,0,0,3.89-5.4A106.47,106.47,0,0,0,237.94,107.21Zm-15,34.91-28.57,16.25a8,8,0,0,0-3,3c-.58,1-1.19,2.06-1.81,3.06a7.94,7.94,0,0,0-1.22,4.21l-.15,32.25a95.89,95.89,0,0,1-25.37,14.3L134,199.13a8,8,0,0,0-3.91-1h-.19c-1.21,0-2.43,0-3.64,0a8.1,8.1,0,0,0-4.1,1l-28.84,16.1A96,96,0,0,1,67.88,201l-.11-32.2a8,8,0,0,0-1.22-4.22c-.62-1-1.23-2-1.8-3.06a8.09,8.09,0,0,0-3-3.06l-28.6-16.29a90.49,90.49,0,0,1,0-28.26L61.67,97.63a8,8,0,0,0,3-3c.58-1,1.19-2.06,1.81-3.06a7.94,7.94,0,0,0,1.22-4.21l.15-32.25a95.89,95.89,0,0,1,25.37-14.3L122,56.87a8,8,0,0,0,4.1,1c1.21,0,2.43,0,3.64,0a8,8,0,0,0,4.1-1l28.84-16.1A96,96,0,0,1,188.12,55l.11,32.2a8,8,0,0,0,1.22,4.22c.62,1,1.23,2,1.8,3.06a8.09,8.09,0,0,0,3,3.06l28.6,16.29A90.49,90.49,0,0,1,222.9,142.12Z%22%3E%3C/path%3E%3C/svg%3E")}
+section#profile h1:first-of-type::before{content:"";--h1-ic:url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 256 256%22%3E%3Cpath d=%22M192,96a64,64,0,1,1-64-64A64,64,0,0,1,192,96Z%22 opacity=%220.2%22%3E%3C/path%3E%3Cpath d=%22M230.92,212c-15.23-26.33-38.7-45.21-66.09-54.16a72,72,0,1,0-73.66,0C63.78,166.78,40.31,185.66,25.08,212a8,8,0,1,0,13.85,8c18.84-32.56,52.14-52,89.07-52s70.23,19.44,89.07,52a8,8,0,1,0,13.85-8ZM72,96a56,56,0,1,1,56,56A56.06,56.06,0,0,1,72,96Z%22%3E%3C/path%3E%3C/svg%3E")}
+section#students h1:first-of-type::before{content:"";--h1-ic:url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 256 256%22%3E%3Cpath d=%22M136,108A52,52,0,1,1,84,56,52,52,0,0,1,136,108Z%22 opacity=%220.2%22%3E%3C/path%3E%3Cpath d=%22M117.25,157.92a60,60,0,1,0-66.5,0A95.83,95.83,0,0,0,3.53,195.63a8,8,0,1,0,13.4,8.74,80,80,0,0,1,134.14,0,8,8,0,0,0,13.4-8.74A95.83,95.83,0,0,0,117.25,157.92ZM40,108a44,44,0,1,1,44,44A44.05,44.05,0,0,1,40,108Zm210.14,98.7a8,8,0,0,1-11.07-2.33A79.83,79.83,0,0,0,172,168a8,8,0,0,1,0-16,44,44,0,1,0-16.34-84.87,8,8,0,1,1-5.94-14.85,60,60,0,0,1,55.53,105.64,95.83,95.83,0,0,1,47.22,37.71A8,8,0,0,1,250.14,206.7Z%22%3E%3C/path%3E%3C/svg%3E")}
+
+section#checking h1:first-of-type::before{content:"";--h1-ic:url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 256 256%22%3E%3Cpath d=%22M224,128a96,96,0,1,1-96-96A96,96,0,0,1,224,128Z%22 opacity=%220.2%22%3E%3C/path%3E%3Cpath d=%22M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z%22%3E%3C/path%3E%3C/svg%3E")}
+section#gradebook h1:first-of-type::before{content:"";--h1-ic:url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 256 256%22%3E%3Cpath d=%22M80,40V216H48a8,8,0,0,1-8-8V48a8,8,0,0,1,8-8Z%22 opacity=%220.2%22%3E%3C/path%3E%3Cpath d=%22M184,112a8,8,0,0,1-8,8H112a8,8,0,0,1,0-16h64A8,8,0,0,1,184,112Zm-8,24H112a8,8,0,0,0,0,16h64a8,8,0,0,0,0-16Zm48-88V208a16,16,0,0,1-16,16H48a16,16,0,0,1-16-16V48A16,16,0,0,1,48,32H208A16,16,0,0,1,224,48ZM48,208H72V48H48Zm160,0V48H88V208H208Z%22%3E%3C/path%3E%3C/svg%3E")}
+section#calendar h1:first-of-type::before{content:"";--h1-ic:url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 256 256%22%3E%3Cpath d=%22M216,48V88H40V48a8,8,0,0,1,8-8H208A8,8,0,0,1,216,48Z%22 opacity=%220.2%22%3E%3C/path%3E%3Cpath d=%22M208,32H184V24a8,8,0,0,0-16,0v8H88V24a8,8,0,0,0-16,0v8H48A16,16,0,0,0,32,48V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V48A16,16,0,0,0,208,32ZM72,48v8a8,8,0,0,0,16,0V48h80v8a8,8,0,0,0,16,0V48h24V80H48V48ZM208,208H48V96H208V208Zm-68-76a12,12,0,1,1-12-12A12,12,0,0,1,140,132Zm44,0a12,12,0,1,1-12-12A12,12,0,0,1,184,132ZM96,172a12,12,0,1,1-12-12A12,12,0,0,1,96,172Zm44,0a12,12,0,1,1-12-12A12,12,0,0,1,140,172Zm44,0a12,12,0,1,1-12-12A12,12,0,0,1,184,172Z%22%3E%3C/path%3E%3C/svg%3E")}
+
+/* ---------- Иконки вместо эмодзи ---------- */
+.ic{width:1.15em;height:1.15em;flex:none;fill:currentColor;vertical-align:-.22em;display:inline-block}
+.ni .ic{width:20px;height:20px;vertical-align:middle}
+.ni{display:inline-flex;align-items:center;justify-content:center}
+/* в заголовках карточек и в строках списков — цвет платформы */
+h2 .ic,h3 .ic,.list-row>.ni,.cal-head .ic,.empty .ic{color:var(--sage-d)}
+h3 .ic{margin-right:.15em}
+.list-row>.ni{width:36px;height:36px;border-radius:11px;background:color-mix(in srgb,var(--sage) 13%,transparent);margin-top:1px}
+.list-row>.ni .ic{width:20px;height:20px}
+.empty .ei .ic{width:52px;height:52px}
+.empty .ei{display:inline-grid;place-items:center;width:84px;height:84px;border-radius:26px;background:color-mix(in srgb,var(--sage) 12%,transparent);margin-bottom:12px}
+/* меню слева */
+nav button .ni{color:var(--sage-d);width:22px}
+nav button.on .ni{color:inherit}
+nav button .ni .ic{width:20px;height:20px}
+/* нижняя панель на телефоне */
+#tabbar button .ni .ic{width:24px;height:24px}
+#tabbar button .ni{height:26px}
+/* кнопки: иконка и текст в одну линию */
+.btn .ic{width:1.1em;height:1.1em;vertical-align:-.2em;margin-right:.1em}
+.btn.alt .ic-back{margin-right:.2em}
+#bellbtn .ic{width:22px;height:22px;color:var(--sage-d)}
+.fav .ic{width:20px;height:20px;vertical-align:-.25em}
+.fav .ic-star-fill{color:#d9a33a}
+.tag .ic{width:1.05em;height:1.05em;vertical-align:-.2em}
+.meta .ic{width:1.05em;height:1.05em;vertical-align:-.2em}
+.cal-ev .ic{width:1em;height:1em;vertical-align:-.15em}
+/* метка «ждёт проверки» и т.п. внутри тёмных меток — цвет текста */
+.tag.subj .ic,nav button.on .ic{color:inherit}
+@media (max-width:640px){.list-row>.ni{width:32px;height:32px;border-radius:10px}.list-row>.ni .ic{width:18px;height:18px}}
+.bell-item .ni{color:var(--sage-d)}
+.bell-item.new .ni{color:var(--sage-d)}
+/* журнал, урок в реальном времени, оценка учителя, кнопки «Полезно / Не помогло» */
+.g-mark .ic,.lm-text .ic,.lm-ok .ic,.lm-bad .ic{width:1.2em;height:1.2em;vertical-align:-.2em}
+.grade sup .ic,.gb-legend sup .ic{width:11px;height:11px;vertical-align:-1px}
+#hsub .ic,[data-lask] .ic,#favs>p .ic{color:var(--sage-d)}
+.chat-rating button .ic{width:16px;height:16px;vertical-align:-3px}
+.btn .ic-forward{margin:0 0 0 .2em}
+
+/* ---------- Код класса и список из Excel (раздел «Ученики», roster.js) ---------- */
 .btnrow{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.btnrow label.btn{cursor:pointer}
+.card p.classcode,.classcode{font:600 30px/1.2 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.14em;color:var(--ink);
+  background:color-mix(in srgb,var(--sage) 12%,transparent);border-radius:14px;padding:12px 16px;margin:10px 0 4px;
+  display:inline-block;-webkit-user-select:all;user-select:all;font-variant-numeric:tabular-nums}
+#rosterlist table td,#rosterlist table th{padding:8px 10px}
+#rosterlist input[type=checkbox]{width:18px;height:18px;accent-color:var(--sage-d)}
+/* листок с паролями: на экране не виден, на печать уходит только он */
 #printcards{display:none}
 @media print{
-  @page{margin:12mm}
   body.printing>*:not(#printcards){display:none!important}
-  body.printing{display:block;background:#fff;color:#000;margin:0;padding:0}
-  body.printing #printcards{display:block;color:#000}
-  #printcards h1{font-size:16pt;margin:0 0 10pt;color:#000}
-  .pcards{display:grid;grid-template-columns:1fr 1fr}
-  .pcard{border:1px dashed #888;padding:9pt;font-size:11pt;line-height:1.45;break-inside:avoid}
-  .pcard b{font-size:12.5pt}
-  .pcard small{display:block;margin-top:4pt;font-size:9pt}
-  .ppw{font:600 12.5pt ui-monospace,Menlo,monospace;white-space:nowrap}
+  body.printing #printcards{display:block;color:#000;background:#fff;font:14px/1.45 -apple-system,"Segoe UI",Roboto,Arial,sans-serif}
+  #printcards h1{font-size:18px;margin:0 0 10px}
+  #printcards h1::before{display:none!important}
+  .pcards{display:grid;grid-template-columns:1fr 1fr;gap:0}
+  .pcard{border:1px dashed #888;padding:12px 14px;break-inside:avoid;page-break-inside:avoid}
+  .pcard b{display:block;font-size:15px;margin-bottom:4px}
+  .pcard small{display:block;margin-top:6px;color:#444}
+  .ppw{font:700 16px ui-monospace,Menlo,Consolas,monospace;letter-spacing:.08em}
+  #bellbtn,#bellpanel,#chat-toggle,#chat-panel,#menubtn,#tabbar{display:none!important}
 }

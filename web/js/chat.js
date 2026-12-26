@@ -31,7 +31,9 @@ function addChatMessages(list) {
     head.textContent = (m.mine ? 'Вы' : (m.from || student)) + ' · ' + fmtTime(m.created);
     const body = document.createElement('div');
     body.style.whiteSpace = 'pre-wrap';
-    body.textContent = m.text; // textContent: HTML из сообщения не выполнится
+    // Пометка в начале сообщения от платформы (🎁 покупка, 🤖 вопрос от бота) — иконкой; сам текст экранирован, HTML не выполнится
+    const mark = m.text.match(/^(🎁|🤖) /u);
+    body.innerHTML = mark ? em(mark[1]) + ' ' + esc(m.text.slice(mark[0].length)) : esc(m.text);
     div.append(head, body);
     msgs.appendChild(div);
     chatLastId = Math.max(chatLastId, m.id);

@@ -36,7 +36,7 @@ check("каждый файл из web/js/ подключён", sorted(linked) ==
                                                                     "нет файла": sorted(set(linked) - set(files))})
 check("ни один файл не подключён дважды", len(linked) == len(set(linked)), linked)
 check("порядок в index.html совпадает с web/js/README.md", linked == table, {"index.html": linked, "README": table})
-check("core.js первый, start.js последний", linked[:1] == ["core.js"] and linked[-1:] == ["start.js"])
+check("icons.js первый, за ним core.js, start.js последний", linked[:2] == ["icons.js", "core.js"] and linked[-1:] == ["start.js"])
 pos = [html.find(f'src="js/{f}"') for f in linked]
 check("скрипты подключены после разметки разделов", all(p > html.find('<section id="calendar">') for p in pos))
 

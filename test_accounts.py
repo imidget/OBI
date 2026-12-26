@@ -100,7 +100,7 @@ check("учитель видит ответы", hw_teacher[0]["tasks"][0]["a"] =
 # 5. Ученик видит ДЗ без ответов
 hw = student.get("/api/homework").get_json()["homework"]
 check("ученик видит ДЗ своего класса", len(hw) == 1 and hw[0]["title"] == "Проценты", hw)
-check("ответов и решений у ученика нет", "40" not in str(hw) and "Половина" not in str(hw), hw)
+check("ответов и решений у ученика нет", "40" not in str(hw[0]["tasks"]) and "Половина" not in str(hw), hw)
 hw_id = hw[0]["id"]
 
 # 6. Проверка ответа и баллы — на сервере

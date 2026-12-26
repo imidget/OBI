@@ -77,7 +77,7 @@ async function renderStudentDash(u) {
   const next = r.deadlines.find(d => d.due && d.days_left >= 0);
   if (next) parts.push(`ближайший срок — ${next.days_left == 0 ? 'сегодня' : next.days_left == 1 ? 'завтра' : fmtD(next.due)}`);
   if (m.streak) parts.push(`серия ${daysWord(m.streak)} 🔥`);
-  hello.textContent = 'Добрый день, ' + u.name + (u.emoji ? ' ' + u.emoji : '');
+  hello.innerHTML = 'Добрый день, ' + esc(u.name) + (u.emoji ? ` <span class="no-icons">${esc(u.emoji)}</span>` : '');
   hsub.textContent = parts.length ? parts.join(' · ').replace(/^./, c => c.toUpperCase()) + '.' : 'Все задания решены — можно потренироваться в «Практике».';
 
   const deadlines = r.deadlines.length

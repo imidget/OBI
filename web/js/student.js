@@ -85,7 +85,7 @@ async function studentView() {
   const list = rt.ok ? rt.rating : [], place = list.findIndex(x => x.id == u.id) + 1, pts = u.pts || 0;
   const dash = renderStudentDash(u); // главная-сводка (загружается параллельно с остальным)
   const solved = hw.ok ? hw.homework.reduce((n, h) => n + h.tasks.filter(t => t.solved).length, 0) : 0;
-  pcard.innerHTML = `<div class="row" style="justify-content:flex-start">${avatarHTML(u, 64)}<div><h3 style="margin:0">${esc(u.surname + ' ' + u.name)} ${esc(u.emoji || '')}</h3><span style="color:var(--mute)">Класс ${esc(u.cls)}</span></div></div><p>Верно решено заданий ДЗ: <b>${solved}</b><br>Баллы (рейтинг): <b>${pts}</b><br>Бонусы (для «Подарочков»): <b>${u.bonus || 0}</b><br>Место в классе: <b>${place}</b></p><div id="pextras"></div>`;
+  pcard.innerHTML = `<div class="row" style="justify-content:flex-start">${avatarHTML(u, 64)}<div><h3 style="margin:0">${esc(u.surname + ' ' + u.name)} <span class="no-icons">${esc(u.emoji || '')}</span></h3><span style="color:var(--mute)">Класс ${esc(u.cls)}</span></div></div><p>Верно решено заданий ДЗ: <b>${solved}</b><br>Баллы (рейтинг): <b>${pts}</b><br>Бонусы (для «Подарочков»): <b>${u.bonus || 0}</b><br>Место в классе: <b>${place}</b></p><div id="pextras"></div>`;
   rtitle.textContent = 'Рейтинг класса ' + u.cls;
   rlist.innerHTML = rankHTML(list, u.id);
   if (document.getElementById('profile').classList.contains('on')) renderProfileExtras();

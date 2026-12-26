@@ -243,7 +243,7 @@ function drawLive() {
   const answeredAll = d.rows.filter(r => r.answered >= d.tasks.length).length;
   const card = t => {
     const quality = t.correct == null ? '' : `<div class="live-ok ${pctOf(t.correct, t.answered) >= 70 ? 'good' : pctOf(t.correct, t.answered) >= 40 ? 'mid' : 'bad'}">Верно: <b>${t.answered ? pctOf(t.correct, t.answered) + '%' : '—'}</b>${proj ? '' : ` (${t.correct} из ${t.answered})`}</div>`;
-    const opts = t.type == 'choice' ? `<div class="live-opts">${t.options.map((o, k) => `<div class="live-opt${showRight && k == t.right ? ' right' : ''}"><span class="lo-text">${showRight && k == t.right ? '✓ ' : ''}${mathText(o)}</span><span class="lo-bar"><i style="width:${pctOf(t.counts[k], t.answered)}%"></i></span><b>${t.counts[k]}</b></div>`).join('')}</div>`
+    const opts = t.type == 'choice' ? `<div class="live-opts">${t.options.map((o, k) => `<div class="live-opt${showRight && k == t.right ? ' right' : ''}"><span class="lo-text">${showRight && k == t.right ? '<span class="lo-mark">✓</span> ' : ''}${mathText(o)}</span><span class="lo-bar"><i style="width:${pctOf(t.counts[k], t.answered)}%"></i></span><b>${t.counts[k]}</b></div>`).join('')}</div>`
       : t.type == 'number' ? (showRight ? `<div class="meta">Правильный ответ: <b>${esc(t.right)}</b></div>` : '')
       : `<div class="meta">${proj ? 'Развёрнутый ответ' : 'Развёрнутый ответ — тексты ниже, под таблицей учеников'}</div>`;
     return `<div class="card live-task"><div class="row"><b>Задание ${t.idx + 1}</b><span class="tag">ответили ${t.answered} из ${d.students}</span></div><p class="live-q">${mathText(t.q)}</p><div class="bar"><i style="width:${pctOf(t.answered, d.students)}%"></i></div>${quality}${opts}</div>`;

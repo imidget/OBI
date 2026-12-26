@@ -285,6 +285,10 @@ def student_flows(page, where, errors):
     check(f"ученик, {where}: «← Все темы» возвращает к темам предмета", page.locator("#theory [data-topic]").count() == 1)
     # Чат
     open_section(page, "chat")
+    page.evaluate("""addChatMessages([{id: 1, mine: true, text: '🎁 Я купил <img src=x onerror=window.bad=1> 🔥', created: '2026-12-26T10:00:00'}])"""); settle(page)
+    last = page.locator("#msgs .msg").last
+    check(f"ученик, {where}: в чате пометка — иконкой, HTML из сообщения не выполняется", last.locator(".ic-gift").count() == 1 and last.locator("img").count() == 0
+          and "<img" in last.inner_text() and "🔥" in last.inner_text() and page.evaluate("window.bad") is None, last.inner_html())
     check(f"ученик, {where}: в чате выбор учителя", page.locator("[data-chatteacher]").count() == 1)
     # Профиль: код для родителя
     open_section(page, "profile")
